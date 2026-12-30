@@ -10,6 +10,9 @@ import {
   Plus,
   Save,
   Trash2,
+  Pencil,
+  X,
+  Check,
 } from "lucide-react";
 
 type Exercise = {
@@ -26,6 +29,13 @@ type TrainingDay = {
   exercises: Exercise[];
 };
 
+type EditValues = {
+  name: string;
+  sets: string;
+  reps: string;
+  weights: string;
+};
+
 const STORAGE_KEY = "apex-training-plan-v1";
 
 export default function TrainingPlanPage() {
@@ -35,6 +45,13 @@ export default function TrainingPlanPage() {
   const [exerciseSets, setExerciseSets] = useState<Record<string, string>>({});
   const [exerciseReps, setExerciseReps] = useState<Record<string, string>>({});
   const [exerciseWeights, setExerciseWeights] = useState<Record<string, string>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editValues, setEditValues] = useState<EditValues>({
+    name: "",
+    sets: "3",
+    reps: "8",
+    weights: "",
+  });
   const [loaded, setLoaded] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -107,7 +124,7 @@ export default function TrainingPlanPage() {
 
     const weights = weightText
       ? weightText.split(",").map((value) => {
-          const number = Number(value.trim().replace(",", "."));
+          const number = Number(value.trim());
           return Number.isFinite(number) && number >= 0 ? number : null;
         })
       : Array(sets).fill(null);
@@ -117,25 +134,25 @@ export default function TrainingPlanPage() {
       return;
     }
 
-    const nextDays = days.map((day) =>
-      day.id === dayId
-        ? {
-            ...day,
-            exercises: [
-              ...day.exercises,
-              {
-                id: crypto.randomUUID(),
-                name,
-                sets,
-                reps,
-                weights,
-              },
-            ],
-          }
-        : day
+    savePlan(
+      days.map((day) =>
+        day.id === dayId
+          ? {
+              ...day,
+              exercises: [
+                ...day.exercises,
+                {
+                  id: crypto.randomUUID(),
+                  name,
+                  sets,
+                  reps,
+                  weights,
+                },
+              ],
+            }
+          : day
+      )
     );
-
-    savePlan(nextDays);
 
     setExerciseNames((old) => ({ ...old, [dayId]: "" }));
     setExerciseSets((old) => ({ ...old, [dayId]: "3" }));
@@ -143,7 +160,80 @@ export default function TrainingPlanPage() {
     setExerciseWeights((old) => ({ ...old, [dayId]: "" }));
   }
 
+  function startEditing(exercise: Exercise) {
+    setEditingId(exercise.id);
+    setEditValues({
+      name: exercise.name,
+      sets: String(exercise.sets),
+      reps: exercise.reps,
+      weights: exercise.weights
+        .map((weight) => weight === null ? "" : String(weight))
+        .join(", "),
+    });
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+    setEditValues({
+      name: "",
+      sets: "3",
+      reps: "8",
+      weights: "",
+    });
+  }
+
+  function saveExerciseEdit(dayId: string, exerciseId: string) {
+    const name = editValues.name.trim();
+    const sets = Number(editValues.sets);
+    const reps = editValues.reps.trim();
+    const weightText = editValues.weights.trim();
+
+    if (!name || !Number.isInteger(sets) || sets < 1 || sets > 20 || !reps) {
+      alert("Bitte überprüfe Name, Satzanzahl und Wiederholungen.");
+      return;
+    }
+
+    const weights = weightText
+      ? weightText.split(",").map((value) => {
+          const number = Number(value.trim());
+          return Number.isFinite(number) && number >= 0 ? number : null;
+        })
+      : Array(sets).fill(null);
+
+    if (
+      weightText &&
+      (weights.length !== sets || weights.some((weight) => weight === null))
+    ) {
+      alert(`Bitte gib genau ${sets} gültige Gewichte an, getrennt durch Kommas.`);
+      return;
+    }
+
+    const nextDays = days.map((day) =>
+      day.id === dayId
+        ? {
+            ...day,
+            exercises: day.exercises.map((exercise) =>
+              exercise.id === exerciseId
+                ? {
+                    ...exercise,
+                    name,
+                    sets,
+                    reps,
+                    weights,
+                  }
+                : exercise
+            ),
+          }
+        : day
+    );
+
+    savePlan(nextDays);
+    cancelEditing();
+  }
+
   function removeExercise(dayId: string, exerciseId: string) {
+    if (!confirm("Möchtest du diese Übung wirklich löschen?")) return;
+
     savePlan(
       days.map((day) =>
         day.id === dayId
@@ -156,10 +246,15 @@ export default function TrainingPlanPage() {
           : day
       )
     );
+
+    if (editingId === exerciseId) {
+      cancelEditing();
+    }
   }
 
   function removeDay(dayId: string) {
     if (!confirm("Möchtest du diesen Trainingstag wirklich löschen?")) return;
+
     savePlan(days.filter((day) => day.id !== dayId));
   }
 
@@ -191,7 +286,7 @@ export default function TrainingPlanPage() {
           </h1>
           <p className="mt-3 text-sm leading-7 text-apex-muted">
             Lege für jeden Satz dein eigenes Zielgewicht und deine
-            Zielwiederholungen fest.
+            Zielwiederholungen fest. Du kannst deine Übungen jederzeit bearbeiten.
           </p>
         </header>
 
@@ -260,42 +355,153 @@ export default function TrainingPlanPage() {
                       key={exercise.id}
                       className="rounded-xl border border-apex-line bg-apex-bg/60 p-4"
                     >
-                      <div className="flex items-center justify-between gap-3">
+                      {editingId === exercise.id ? (
                         <div>
-                          <p className="text-sm font-bold">
-                            {exerciseIndex + 1}. {exercise.name}
-                          </p>
-                          <p className="mt-1 text-xs text-apex-muted">
-                            {exercise.sets} Sätze × {exercise.reps} Wiederholungen
-                          </p>
-                        </div>
-
-                        <button
-                          onClick={() => removeExercise(day.id, exercise.id)}
-                          aria-label={`${exercise.name} löschen`}
-                          className="rounded-lg p-2 text-apex-muted hover:text-red-400"
-                        >
-                          <Trash2 size={17} />
-                        </button>
-                      </div>
-
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {Array.from({ length: exercise.sets }, (_, i) => (
-                          <div
-                            key={i}
-                            className="rounded-lg border border-apex-line px-3 py-2 text-xs"
-                          >
-                            <span className="text-apex-muted">
-                              Satz {i + 1}
-                            </span>
-                            <p className="mt-1 font-bold text-apex-aqua">
-                              {exercise.weights?.[i] != null
-                                ? `${exercise.weights[i]} kg`
-                                : "Kein Gewicht"}
+                          <div className="mb-4 flex items-center justify-between">
+                            <p className="font-bold text-apex-aqua">
+                              Übung bearbeiten
                             </p>
+                            <button
+                              onClick={cancelEditing}
+                              className="rounded-lg p-2 text-apex-muted hover:text-apex-text"
+                              aria-label="Bearbeitung abbrechen"
+                            >
+                              <X size={19} />
+                            </button>
                           </div>
-                        ))}
-                      </div>
+
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <input
+                              value={editValues.name}
+                              onChange={(event) =>
+                                setEditValues((old) => ({
+                                  ...old,
+                                  name: event.target.value,
+                                }))
+                              }
+                              placeholder="Übungsname"
+                              className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                            />
+
+                            <input
+                              type="number"
+                              min="1"
+                              max="20"
+                              value={editValues.sets}
+                              onChange={(event) =>
+                                setEditValues((old) => ({
+                                  ...old,
+                                  sets: event.target.value,
+                                }))
+                              }
+                              placeholder="Anzahl Sätze"
+                              className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                            />
+
+                            <input
+                              value={editValues.reps}
+                              onChange={(event) =>
+                                setEditValues((old) => ({
+                                  ...old,
+                                  reps: event.target.value,
+                                }))
+                              }
+                              placeholder="Ziel-Wiederholungen"
+                              className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                            />
+
+                            <input
+                              value={editValues.weights}
+                              onChange={(event) =>
+                                setEditValues((old) => ({
+                                  ...old,
+                                  weights: event.target.value,
+                                }))
+                              }
+                              placeholder="Gewichte: 75, 80, 85"
+                              className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                            />
+                          </div>
+
+                          <p className="mt-2 text-xs text-apex-muted">
+                            Ein Gewicht pro Satz, durch Kommas getrennt.
+                          </p>
+
+                          <div className="mt-4 flex flex-wrap gap-2">
+                            <button
+                              onClick={() =>
+                                saveExerciseEdit(day.id, exercise.id)
+                              }
+                              className="inline-flex items-center gap-2 rounded-xl bg-apex-aqua px-4 py-2.5 text-sm font-bold text-apex-bg"
+                            >
+                              <Check size={17} />
+                              Änderungen speichern
+                            </button>
+
+                            <button
+                              onClick={cancelEditing}
+                              className="inline-flex items-center gap-2 rounded-xl border border-apex-line px-4 py-2.5 text-sm font-semibold text-apex-muted"
+                            >
+                              <X size={17} />
+                              Abbrechen
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <p className="text-sm font-bold">
+                                {exerciseIndex + 1}. {exercise.name}
+                              </p>
+                              <p className="mt-1 text-xs text-apex-muted">
+                                {exercise.sets} Sätze × {exercise.reps} Wiederholungen
+                              </p>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                onClick={() => startEditing(exercise)}
+                                aria-label={`${exercise.name} bearbeiten`}
+                                className="rounded-lg p-2 text-apex-muted hover:bg-apex-aqua/10 hover:text-apex-aqua"
+                              >
+                                <Pencil size={18} />
+                              </button>
+
+                              <button
+                                onClick={() =>
+                                  removeExercise(day.id, exercise.id)
+                                }
+                                aria-label={`${exercise.name} löschen`}
+                                className="rounded-lg p-2 text-apex-muted hover:bg-red-500/10 hover:text-red-400"
+                              >
+                                <Trash2 size={18} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {Array.from(
+                              { length: exercise.sets },
+                              (_, i) => (
+                                <div
+                                  key={i}
+                                  className="rounded-lg border border-apex-line px-3 py-2 text-xs"
+                                >
+                                  <span className="text-apex-muted">
+                                    Satz {i + 1}
+                                  </span>
+                                  <p className="mt-1 font-bold text-apex-aqua">
+                                    {exercise.weights?.[i] != null
+                                      ? `${exercise.weights[i]} kg`
+                                      : "Kein Gewicht"}
+                                  </p>
+                                </div>
+                              )
+                            )}
+                          </div>
+                        </>
+                      )}
                     </div>
                   ))}
                 </div>
