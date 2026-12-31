@@ -13,6 +13,9 @@ import {
   Pencil,
   X,
   Check,
+  TrendingUp,
+  Minus,
+  AlertCircle,
 } from "lucide-react";
 
 type Exercise = {
@@ -36,7 +39,31 @@ type EditValues = {
   weights: string;
 };
 
+type WorkoutSet = {
+  plannedWeight: number | null;
+  actualWeight: string;
+  targetReps: string;
+  actualReps: string;
+  completed: boolean;
+};
+
+type WorkoutExercise = {
+  exerciseId: string;
+  name: string;
+  sets: WorkoutSet[];
+};
+
+type WorkoutLog = {
+  id: string;
+  date: string;
+  dayName: string;
+  exercises: WorkoutExercise[];
+};
+
+type ProgressStatus = "increase" | "keep" | "unknown";
+
 const STORAGE_KEY = "apex-training-plan-v1";
+const LOG_KEY = "apex-workout-logs-v1";
 
 function parseWeights(text: string, sets: number): (number | null)[] | null {
   if (!text.trim()) {
@@ -72,8 +99,79 @@ function formatWeight(weight: number | null | undefined) {
   return `+${weight} kg`;
 }
 
+function getLatestExerciseLog(
+  exerciseId: string,
+  logs: WorkoutLog[]
+): WorkoutExercise | null {
+  const sortedLogs = [...logs].sort((a, b) =>
+    b.date.localeCompare(a.date)
+  );
+
+  for (const log of sortedLogs) {
+    const exercise = log.exercises.find(
+      (item) => item.exerciseId === exerciseId
+    );
+
+    if (exercise) return exercise;
+  }
+
+  return null;
+}
+
+function getProgressStatus(
+  exercise: WorkoutExercise | null
+): ProgressStatus {
+  if (!exercise || exercise.sets.length === 0) {
+    return "unknown";
+  }
+
+  const hasMissingValues = exercise.sets.some(
+    (set) =>
+      set.actualReps.trim() === "" ||
+      set.targetReps.trim() === "" ||
+      !Number.isFinite(Number(set.actualReps)) ||
+      !Number.isFinite(Number(set.targetReps))
+  );
+
+  if (hasMissingValues) return "unknown";
+
+  const allTargetsReached = exercise.sets.every(
+    (set) => Number(set.actualReps) >= Number(set.targetReps)
+  );
+
+  return allTargetsReached ? "increase" : "keep";
+}
+
+function ProgressBadge({ status }: { status: ProgressStatus }) {
+  if (status === "increase") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-green-500/30 bg-green-500/10 px-3 py-1 text-xs font-semibold text-green-400">
+        <TrendingUp size={13} />
+        Steigern
+      </span>
+    );
+  }
+
+  if (status === "keep") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-400">
+        <Minus size={13} />
+        Beibehalten
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold text-apex-muted">
+      <AlertCircle size={13} />
+      Keine Bewertung
+    </span>
+  );
+}
+
 export default function TrainingPlanPage() {
   const [days, setDays] = useState<TrainingDay[]>([]);
+  const [logs, setLogs] = useState<WorkoutLog[]>([]);
   const [dayName, setDayName] = useState("");
 
   const [exerciseNames, setExerciseNames] = useState<Record<string, string>>({});
@@ -95,6 +193,7 @@ export default function TrainingPlanPage() {
   useEffect(() => {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
+      const storedLogs = localStorage.getItem(LOG_KEY);
 
       if (stored) {
         const parsed = JSON.parse(stored);
@@ -113,8 +212,15 @@ export default function TrainingPlanPage() {
           );
         }
       }
+
+      if (storedLogs) {
+        const parsedLogs = JSON.parse(storedLogs);
+        if (Array.isArray(parsedLogs)) {
+          setLogs(parsedLogs);
+        }
+      }
     } catch {
-      console.error("Trainingsplan konnte nicht geladen werden.");
+      console.error("Trainingsdaten konnten nicht geladen werden.");
     }
 
     setLoaded(true);
@@ -360,6 +466,22 @@ export default function TrainingPlanPage() {
           </div>
         </section>
 
+        <div className="mt-6 rounded-xl border border-apex-line bg-apex-panel p-4">
+          <p className="mb-3 text-sm font-bold">Steigerungsanzeige</p>
+
+          <div className="flex flex-wrap gap-3">
+            <ProgressBadge status="increase" />
+            <ProgressBadge status="keep" />
+            <ProgressBadge status="unknown" />
+          </div>
+
+          <p className="mt-3 text-xs leading-5 text-apex-muted">
+            Die Bewertung bezieht sich auf deine letzte dokumentierte
+            Trainingseinheit. Du entscheidest selbst, ob und wie viel du
+            beim nächsten Training steigerst.
+          </p>
+        </div>
+
         <div className="mt-6 space-y-5">
           {days.length === 0 && (
             <div className="glass-panel rounded-2xl px-6 py-12 text-center">
@@ -402,162 +524,192 @@ export default function TrainingPlanPage() {
 
               {day.exercises.length > 0 ? (
                 <div className="mb-5 space-y-3">
-                  {day.exercises.map((exercise, exerciseIndex) => (
-                    <div
-                      key={exercise.id}
-                      className="rounded-xl border border-apex-line bg-apex-bg/60 p-4"
-                    >
-                      {editingId === exercise.id ? (
-                        <div>
-                          <div className="mb-4 flex items-center justify-between">
-                            <p className="font-bold text-apex-aqua">
-                              Übung bearbeiten
+                  {day.exercises.map((exercise, exerciseIndex) => {
+                    const latestLog = getLatestExerciseLog(
+                      exercise.id,
+                      logs
+                    );
+
+                    const status = getProgressStatus(latestLog);
+
+                    return (
+                      <div
+                        key={exercise.id}
+                        className={`rounded-xl border bg-apex-bg/60 p-4 ${
+                          status === "increase"
+                            ? "border-green-500/40"
+                            : status === "keep"
+                              ? "border-red-500/40"
+                              : "border-apex-line"
+                        }`}
+                      >
+                        {editingId === exercise.id ? (
+                          <div>
+                            <div className="mb-4 flex items-center justify-between">
+                              <p className="font-bold text-apex-aqua">
+                                Übung bearbeiten
+                              </p>
+
+                              <button
+                                onClick={cancelEditing}
+                                className="rounded-lg p-2 text-apex-muted hover:text-apex-text"
+                                aria-label="Bearbeitung abbrechen"
+                              >
+                                <X size={19} />
+                              </button>
+                            </div>
+
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <input
+                                value={editValues.name}
+                                onChange={(event) =>
+                                  setEditValues((old) => ({
+                                    ...old,
+                                    name: event.target.value,
+                                  }))
+                                }
+                                placeholder="Übungsname"
+                                className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                              />
+
+                              <input
+                                type="number"
+                                min="1"
+                                max="20"
+                                value={editValues.sets}
+                                onChange={(event) =>
+                                  setEditValues((old) => ({
+                                    ...old,
+                                    sets: event.target.value,
+                                  }))
+                                }
+                                placeholder="Anzahl Sätze"
+                                className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                              />
+
+                              <input
+                                value={editValues.reps}
+                                onChange={(event) =>
+                                  setEditValues((old) => ({
+                                    ...old,
+                                    reps: event.target.value,
+                                  }))
+                                }
+                                placeholder="Ziel-Wiederholungen"
+                                className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                              />
+
+                              <input
+                                value={editValues.weights}
+                                onChange={(event) =>
+                                  setEditValues((old) => ({
+                                    ...old,
+                                    weights: event.target.value,
+                                  }))
+                                }
+                                placeholder="Gewichte: 75, 80, -20"
+                                className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                              />
+                            </div>
+
+                            <p className="mt-2 text-xs text-apex-muted">
+                              Ein Gewicht pro Satz, durch Kommas getrennt.
+                              Negative Werte bedeuten Unterstützung.
                             </p>
 
-                            <button
-                              onClick={cancelEditing}
-                              className="rounded-lg p-2 text-apex-muted hover:text-apex-text"
-                              aria-label="Bearbeitung abbrechen"
-                            >
-                              <X size={19} />
-                            </button>
-                          </div>
-
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <input
-                              value={editValues.name}
-                              onChange={(event) =>
-                                setEditValues((old) => ({
-                                  ...old,
-                                  name: event.target.value,
-                                }))
-                              }
-                              placeholder="Übungsname"
-                              className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
-                            />
-
-                            <input
-                              type="number"
-                              min="1"
-                              max="20"
-                              value={editValues.sets}
-                              onChange={(event) =>
-                                setEditValues((old) => ({
-                                  ...old,
-                                  sets: event.target.value,
-                                }))
-                              }
-                              placeholder="Anzahl Sätze"
-                              className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
-                            />
-
-                            <input
-                              value={editValues.reps}
-                              onChange={(event) =>
-                                setEditValues((old) => ({
-                                  ...old,
-                                  reps: event.target.value,
-                                }))
-                              }
-                              placeholder="Ziel-Wiederholungen"
-                              className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
-                            />
-
-                            <input
-                              value={editValues.weights}
-                              onChange={(event) =>
-                                setEditValues((old) => ({
-                                  ...old,
-                                  weights: event.target.value,
-                                }))
-                              }
-                              placeholder="Gewichte: 75, 80, -20"
-                              className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
-                            />
-                          </div>
-
-                          <p className="mt-2 text-xs text-apex-muted">
-                            Ein Gewicht pro Satz, durch Kommas getrennt.
-                            Negative Werte bedeuten Unterstützung.
-                          </p>
-
-                          <div className="mt-4 flex flex-wrap gap-2">
-                            <button
-                              onClick={() =>
-                                saveExerciseEdit(day.id, exercise.id)
-                              }
-                              className="inline-flex items-center gap-2 rounded-xl bg-apex-aqua px-4 py-2.5 text-sm font-bold text-apex-bg"
-                            >
-                              <Check size={17} />
-                              Änderungen speichern
-                            </button>
-
-                            <button
-                              onClick={cancelEditing}
-                              className="inline-flex items-center gap-2 rounded-xl border border-apex-line px-4 py-2.5 text-sm font-semibold text-apex-muted"
-                            >
-                              <X size={17} />
-                              Abbrechen
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex items-center justify-between gap-3">
-                            <div>
-                              <p className="text-sm font-bold">
-                                {exerciseIndex + 1}. {exercise.name}
-                              </p>
-
-                              <p className="mt-1 text-xs text-apex-muted">
-                                {exercise.sets} Sätze × {exercise.reps} Wiederholungen
-                              </p>
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                onClick={() => startEditing(exercise)}
-                                aria-label={`${exercise.name} bearbeiten`}
-                                className="rounded-lg p-2 text-apex-muted hover:bg-apex-aqua/10 hover:text-apex-aqua"
-                              >
-                                <Pencil size={18} />
-                              </button>
-
+                            <div className="mt-4 flex flex-wrap gap-2">
                               <button
                                 onClick={() =>
-                                  removeExercise(day.id, exercise.id)
+                                  saveExerciseEdit(day.id, exercise.id)
                                 }
-                                aria-label={`${exercise.name} löschen`}
-                                className="rounded-lg p-2 text-apex-muted hover:bg-red-500/10 hover:text-red-400"
+                                className="inline-flex items-center gap-2 rounded-xl bg-apex-aqua px-4 py-2.5 text-sm font-bold text-apex-bg"
                               >
-                                <Trash2 size={18} />
+                                <Check size={17} />
+                                Änderungen speichern
+                              </button>
+
+                              <button
+                                onClick={cancelEditing}
+                                className="inline-flex items-center gap-2 rounded-xl border border-apex-line px-4 py-2.5 text-sm font-semibold text-apex-muted"
+                              >
+                                <X size={17} />
+                                Abbrechen
                               </button>
                             </div>
                           </div>
+                        ) : (
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <p className="text-sm font-bold">
+                                  {exerciseIndex + 1}. {exercise.name}
+                                </p>
 
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {Array.from(
-                              { length: exercise.sets },
-                              (_, i) => (
-                                <div
-                                  key={i}
-                                  className="rounded-lg border border-apex-line px-3 py-2 text-xs"
+                                <p className="mt-1 text-xs text-apex-muted">
+                                  {exercise.sets} Sätze × {exercise.reps} Wiederholungen
+                                </p>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <ProgressBadge status={status} />
+
+                                <button
+                                  onClick={() => startEditing(exercise)}
+                                  aria-label={`${exercise.name} bearbeiten`}
+                                  className="rounded-lg p-2 text-apex-muted hover:bg-apex-aqua/10 hover:text-apex-aqua"
                                 >
-                                  <span className="text-apex-muted">
-                                    Satz {i + 1}
-                                  </span>
+                                  <Pencil size={18} />
+                                </button>
 
-                                  <p className="mt-1 font-bold text-apex-aqua">
-                                    {formatWeight(exercise.weights?.[i])}
-                                  </p>
-                                </div>
-                              )
+                                <button
+                                  onClick={() =>
+                                    removeExercise(day.id, exercise.id)
+                                  }
+                                  aria-label={`${exercise.name} löschen`}
+                                  className="rounded-lg p-2 text-apex-muted hover:bg-red-500/10 hover:text-red-400"
+                                >
+                                  <Trash2 size={18} />
+                                </button>
+                              </div>
+                            </div>
+
+                            {latestLog && (
+                              <p className="mt-2 text-xs text-apex-muted">
+                                Letztes Training:{" "}
+                                {latestLog.sets.every(
+                                  (set) =>
+                                    set.actualReps.trim() !== "" &&
+                                    set.targetReps.trim() !== ""
+                                )
+                                  ? "Wiederholungen ausgewertet"
+                                  : "Nicht vollständig dokumentiert"}
+                              </p>
                             )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  ))}
+
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {Array.from(
+                                { length: exercise.sets },
+                                (_, i) => (
+                                  <div
+                                    key={i}
+                                    className="rounded-lg border border-apex-line px-3 py-2 text-xs"
+                                  >
+                                    <span className="text-apex-muted">
+                                      Satz {i + 1}
+                                    </span>
+
+                                    <p className="mt-1 font-bold text-apex-aqua">
+                                      {formatWeight(exercise.weights?.[i])}
+                                    </p>
+                                  </div>
+                                )
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="mb-5 text-sm text-apex-muted">
