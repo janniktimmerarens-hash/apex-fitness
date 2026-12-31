@@ -7,9 +7,13 @@ import {
   ArrowLeft,
   Dumbbell,
   CalendarDays,
-  Check,
   Save,
-  Clock,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  X,
+  Check,
 } from "lucide-react";
 
 type Exercise = {
@@ -56,52 +60,69 @@ function formatWeight(weight: number | null) {
   return `${weight} kg`;
 }
 
+function localDate() {
+  const date = new Date();
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatDate(value: string) {
+  if (!value) return "Unbekanntes Datum";
+  const [year, month, day] = value.split("-");
+  return `${day}.${month}.${year}`;
+}
+
 export default function WorkoutPage() {
-  const [days, setDays] = useState<TrainingDay[]>([]);
+  const [plan, setPlan] = useState<TrainingDay[]>([]);
+  const [logs, setLogs] = useState<WorkoutLog[]>([]);
   const [selectedDay, setSelectedDay] = useState("");
   const [workout, setWorkout] = useState<WorkoutExercise[]>([]);
-  const [logs, setLogs] = useState<WorkoutLog[]>([]);
-  const [date, setDate] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [date, setDate] = useState(localDate());
+  const [expandedLog, setExpandedLog] = useState<string | null>(null);
+  const [editingLog, setEditingLog] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [message, setMessage] = useState("");
 
   useEffect(() => {
     try {
-      const planData = localStorage.getItem(PLAN_KEY);
-      const logData = localStorage.getItem(LOG_KEY);
+      const savedPlan = localStorage.getItem(PLAN_KEY);
+      const savedLogs = localStorage.getItem(LOG_KEY);
 
-      if (planData) {
-        const parsed = JSON.parse(planData);
-        if (Array.isArray(parsed)) setDays(parsed);
-      }
-
-      if (logData) {
-        const parsed = JSON.parse(logData);
-        if (Array.isArray(parsed)) setLogs(parsed);
-      }
+      if (savedPlan) setPlan(JSON.parse(savedPlan));
+      if (savedLogs) setLogs(JSON.parse(savedLogs));
     } catch {
-      console.error("Trainingsdaten konnten nicht geladen werden.");
+      setMessage("Daten konnten nicht geladen werden.");
     }
 
     setLoaded(true);
   }, []);
 
-  function startWorkout(dayId: string) {
-    const day = days.find((item) => item.id === dayId);
-    if (!day) return;
+  useEffect(() => {
+    if (loaded) {
+      localStorage.setItem(LOG_KEY, JSON.stringify(logs));
+    }
+  }, [logs, loaded]);
 
+  function selectTrainingDay(dayId: string) {
     setSelectedDay(dayId);
+    const day = plan.find((item) => item.id === dayId);
+
+    if (!day) {
+      setWorkout([]);
+      return;
+    }
 
     setWorkout(
       day.exercises.map((exercise) => ({
         exerciseId: exercise.id,
         name: exercise.name,
         sets: Array.from({ length: exercise.sets }, (_, index) => ({
-          plannedWeight: exercise.weights?.[index] ?? null,
+          plannedWeight: exercise.weights[index] ?? null,
           actualWeight:
-            exercise.weights?.[index] == null
+            exercise.weights[index] === null ||
+            exercise.weights[index] === undefined
               ? ""
               : String(exercise.weights[index]),
           targetReps: exercise.reps,
@@ -118,27 +139,25 @@ export default function WorkoutPage() {
     field: keyof WorkoutSet,
     value: string | boolean
   ) {
-    setWorkout((current) =>
-      current.map((exercise, eIndex) =>
-        eIndex === exerciseIndex
-          ? {
+    setWorkout((previous) =>
+      previous.map((exercise, index) =>
+        index !== exerciseIndex
+          ? exercise
+          : {
               ...exercise,
-              sets: exercise.sets.map((set, sIndex) =>
-                sIndex === setIndex
-                  ? { ...set, [field]: value }
-                  : set
+              sets: exercise.sets.map((set, currentSet) =>
+                currentSet !== setIndex
+                  ? set
+                  : { ...set, [field]: value }
               ),
             }
-          : exercise
       )
     );
   }
 
   function saveWorkout() {
-    if (!selectedDay || workout.length === 0) return;
-
-    const day = days.find((item) => item.id === selectedDay);
-    if (!day) return;
+    const day = plan.find((item) => item.id === selectedDay);
+    if (!day || workout.length === 0) return;
 
     const newLog: WorkoutLog = {
       id: crypto.randomUUID(),
@@ -147,202 +166,166 @@ export default function WorkoutPage() {
       exercises: workout,
     };
 
-    const nextLogs = [newLog, ...logs];
-
-    try {
-      localStorage.setItem(LOG_KEY, JSON.stringify(nextLogs));
-      setLogs(nextLogs);
-      setSaved(true);
-      setSelectedDay("");
-      setWorkout([]);
-    } catch {
-      alert("Das Workout konnte nicht gespeichert werden.");
-    }
+    setLogs((previous) => [newLog, ...previous]);
+    setSelectedDay("");
+    setWorkout([]);
+    setMessage("Training wurde gespeichert.");
+    setTimeout(() => setMessage(""), 3000);
   }
 
-  function cancelWorkout() {
-    if (!confirm("Möchtest du das aktuelle Workout wirklich abbrechen?")) {
+  function updateSavedSet(
+    logId: string,
+    exerciseIndex: number,
+    setIndex: number,
+    field: keyof WorkoutSet,
+    value: string | boolean
+  ) {
+    setLogs((previous) =>
+      previous.map((log) =>
+        log.id !== logId
+          ? log
+          : {
+              ...log,
+              exercises: log.exercises.map((exercise, index) =>
+                index !== exerciseIndex
+                  ? exercise
+                  : {
+                      ...exercise,
+                      sets: exercise.sets.map((set, currentSet) =>
+                        currentSet !== setIndex
+                          ? set
+                          : { ...set, [field]: value }
+                      ),
+                    }
+              ),
+            }
+      )
+    );
+  }
+
+  function deleteLog(logId: string) {
+    if (!confirm("Möchtest du diese Trainingseinheit wirklich löschen?")) {
       return;
     }
 
-    setSelectedDay("");
-    setWorkout([]);
+    setLogs((previous) => previous.filter((log) => log.id !== logId));
+
+    if (expandedLog === logId) setExpandedLog(null);
+    if (editingLog === logId) setEditingLog(null);
+  }
+
+  function toggleLog(logId: string) {
+    setExpandedLog((previous) => (previous === logId ? null : logId));
+    setEditingLog(null);
   }
 
   if (!loaded) {
     return (
-      <main className="min-h-screen p-8 text-apex-text">
-        Workout wird geladen ...
+      <main className="min-h-screen bg-[#090D12] p-6 text-white">
+        Laden...
       </main>
     );
   }
 
-  const selected = days.find((day) => day.id === selectedDay);
-
   return (
-    <main className="min-h-screen px-4 py-8 sm:px-8 lg:px-12">
-      <div className="mx-auto max-w-5xl">
+    <main className="min-h-screen bg-[#090D12] px-4 py-6 text-[#EDF5F7]">
+      <div className="mx-auto max-w-3xl space-y-8">
         <Link
-          href="/training"
-          className="mb-8 inline-flex items-center gap-2 text-sm text-apex-muted hover:text-apex-aqua"
+          href="/"
+          className="inline-flex items-center gap-2 text-sm text-[#8B9AA7] hover:text-white"
         >
           <ArrowLeft size={17} />
-          Zurück zum Training
+          Zurück zur Übersicht
         </Link>
 
-        <header className="mb-8">
-          <p className="text-xs font-bold tracking-[0.2em] text-apex-aqua">
-            TRAINING DOKUMENTIEREN
-          </p>
-          <h1 className="mt-2 text-4xl font-black">
-            Workout<span className="text-apex-aqua">.</span>
-          </h1>
-          <p className="mt-3 text-sm leading-7 text-apex-muted">
-            Dokumentiere deine tatsächlichen Wiederholungen und Gewichte
-            und vergleiche sie mit deinen geplanten Vorgaben.
+        <header>
+          <div className="mb-2 flex items-center gap-2 text-[#38D9D0]">
+            <Dumbbell size={22} />
+            <span className="text-sm font-semibold tracking-widest">
+              APEX TRAINING
+            </span>
+          </div>
+          <h1 className="text-3xl font-bold">Trainingseinheit</h1>
+          <p className="mt-2 text-sm text-[#8B9AA7]">
+            Erfasse deine Trainingseinheiten und behalte deine Entwicklung im Blick.
           </p>
         </header>
 
-        {!selectedDay ? (
-          <>
-            <section className="glass-panel rounded-2xl p-5 sm:p-6">
-              <div className="mb-4 flex items-center gap-3">
-                <CalendarDays className="text-apex-aqua" size={22} />
-                <h2 className="text-lg font-bold">Training auswählen</h2>
-              </div>
+        {message && (
+          <div className="rounded-xl border border-[#38D9D0]/30 bg-[#38D9D0]/10 p-3 text-sm text-[#38D9D0]">
+            {message}
+          </div>
+        )}
 
-              <label className="mb-2 block text-xs text-apex-muted">
-                Datum des Trainings
+        <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111923] p-4">
+          <h2 className="text-xl font-semibold">Neues Training</h2>
+
+          {plan.length === 0 ? (
+            <p className="text-sm text-[#8B9AA7]">
+              Du hast noch keinen Trainingsplan erstellt.
+              <Link
+                href="/training/plan"
+                className="ml-1 text-[#38D9D0] underline"
+              >
+                Zum Trainingsplan
+              </Link>
+            </p>
+          ) : (
+            <>
+              <label className="block text-sm text-[#8B9AA7]">
+                Trainingstag auswählen
               </label>
-              <input
-                type="date"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-                className="mb-5 w-full rounded-xl border border-apex-line bg-apex-bg px-4 py-3 text-sm"
-              />
+              <select
+                value={selectedDay}
+                onChange={(event) => selectTrainingDay(event.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-[#090D12] p-3 text-white"
+              >
+                <option value="">Trainingstag auswählen</option>
+                {plan.map((day) => (
+                  <option key={day.id} value={day.id}>
+                    {day.name}
+                  </option>
+                ))}
+              </select>
 
-              {days.length === 0 ? (
-                <p className="text-sm text-apex-muted">
-                  Du hast noch keinen Trainingsplan angelegt.
-                  Erstelle zuerst deine Trainingstage.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {days.map((day) => (
-                    <button
-                      key={day.id}
-                      onClick={() => startWorkout(day.id)}
-                      className="flex w-full items-center justify-between rounded-xl border border-apex-line bg-apex-bg/60 p-4 text-left transition hover:border-apex-aqua"
-                    >
-                      <div>
-                        <p className="font-bold">{day.name}</p>
-                        <p className="mt-1 text-xs text-apex-muted">
-                          {day.exercises.length} Übungen
-                        </p>
-                      </div>
-                      <Dumbbell size={20} className="text-apex-aqua" />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
+              {selectedDay && (
+                <>
+                  <label className="block text-sm text-[#8B9AA7]">
+                    Trainingsdatum
+                  </label>
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={(event) => setDate(event.target.value)}
+                    className="w-full rounded-xl border border-white/10 bg-[#090D12] p-3 text-white"
+                  />
 
-            <section className="mt-6">
-              <h2 className="mb-4 text-lg font-bold">
-                Letzte Workouts
-              </h2>
+                  <div className="space-y-4">
+                    {workout.map((exercise, exerciseIndex) => (
+                      <div
+                        key={exercise.exerciseId}
+                        className="rounded-xl border border-white/10 p-3"
+                      >
+                        <h3 className="mb-3 font-semibold">{exercise.name}</h3>
 
-              {logs.length === 0 ? (
-                <div className="glass-panel rounded-xl p-5 text-sm text-apex-muted">
-                  Bisher wurden noch keine Workouts gespeichert.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {logs.slice(0, 10).map((log) => (
-                    <div
-                      key={log.id}
-                      className="glass-panel rounded-xl p-4"
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <p className="font-bold">{log.dayName}</p>
-                          <p className="mt-1 text-xs text-apex-muted">
-                            {new Date(
-                              `${log.date}T12:00:00`
-                            ).toLocaleDateString("de-DE")}
-                          </p>
-                        </div>
-                        <Clock size={18} className="text-apex-aqua" />
-                      </div>
-                      <p className="mt-3 text-xs text-apex-muted">
-                        {log.exercises.length} Übungen dokumentiert
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </>
-        ) : (
-          <>
-            <section className="glass-panel rounded-2xl p-5 sm:p-6">
-              <div className="mb-5 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold tracking-widest text-apex-aqua">
-                    AKTUELLES WORKOUT
-                  </p>
-                  <h2 className="mt-1 text-2xl font-bold">
-                    {selected?.name}
-                  </h2>
-                </div>
-
-                <button
-                  onClick={cancelWorkout}
-                  className="text-sm text-apex-muted hover:text-red-400"
-                >
-                  Abbrechen
-                </button>
-              </div>
-
-              <div className="space-y-5">
-                {workout.map((exercise, exerciseIndex) => (
-                  <section
-                    key={exercise.exerciseId}
-                    className="rounded-xl border border-apex-line bg-apex-bg/60 p-4"
-                  >
-                    <h3 className="mb-4 font-bold">
-                      {exercise.name}
-                    </h3>
-
-                    <div className="space-y-3">
-                      {exercise.sets.map((set, setIndex) => (
-                        <div
-                          key={setIndex}
-                          className="rounded-xl border border-apex-line bg-apex-panel p-3"
-                        >
-                          <div className="mb-3 flex items-center justify-between">
-                            <span className="text-sm font-bold">
+                        {exercise.sets.map((set, setIndex) => (
+                          <div
+                            key={setIndex}
+                            className="mb-3 grid grid-cols-2 gap-2 rounded-lg bg-[#090D12] p-3"
+                          >
+                            <div className="col-span-2 text-xs font-semibold text-[#38D9D0]">
                               Satz {setIndex + 1}
-                            </span>
-                            <span className="text-xs text-apex-muted">
-                              Ziel: {set.targetReps} Wiederholungen
-                            </span>
-                          </div>
-
-                          <div className="mb-3 grid grid-cols-2 gap-3">
-                            <div>
-                              <label className="mb-1 block text-xs text-apex-muted">
-                                Geplantes Gewicht
-                              </label>
-                              <p className="rounded-lg bg-apex-bg px-3 py-3 text-sm text-apex-aqua">
-                                {formatWeight(set.plannedWeight)}
-                              </p>
                             </div>
 
-                            <div>
-                              <label className="mb-1 block text-xs text-apex-muted">
-                                Tatsächliches Gewicht (kg)
-                              </label>
+                            <div className="text-xs text-[#8B9AA7]">
+                              Geplant: {formatWeight(set.plannedWeight)}
+                            </div>
+                            <div className="text-xs text-[#8B9AA7]">
+                              Ziel: {set.targetReps} Wdh.
+                            </div>
+
+                            <label className="text-xs text-[#8B9AA7]">
+                              Gewicht (kg)
                               <input
                                 type="number"
                                 step="0.5"
@@ -356,16 +339,12 @@ export default function WorkoutPage() {
                                   )
                                 }
                                 placeholder="z. B. -20"
-                                className="w-full rounded-lg border border-apex-line bg-apex-bg px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                                className="mt-1 w-full rounded-lg border border-white/10 bg-[#111923] p-2 text-sm text-white"
                               />
-                            </div>
-                          </div>
+                            </label>
 
-                          <div className="grid grid-cols-2 gap-3">
-                            <div>
-                              <label className="mb-1 block text-xs text-apex-muted">
-                                Tatsächliche Wiederholungen
-                              </label>
+                            <label className="text-xs text-[#8B9AA7]">
+                              Erreichte Wdh.
                               <input
                                 type="number"
                                 min="0"
@@ -379,46 +358,237 @@ export default function WorkoutPage() {
                                   )
                                 }
                                 placeholder="z. B. 8"
-                                className="w-full rounded-lg border border-apex-line bg-apex-bg px-3 py-3 text-sm outline-none focus:border-apex-aqua"
+                                className="mt-1 w-full rounded-lg border border-white/10 bg-[#111923] p-2 text-sm text-white"
                               />
-                            </div>
+                            </label>
 
-                            <div className="flex items-end">
-                              <label className="flex min-h-[44px] w-full cursor-pointer items-center gap-2 rounded-lg border border-apex-line bg-apex-bg px-3 py-2 text-xs">
-                                <input
-                                  type="checkbox"
-                                  checked={set.completed}
-                                  onChange={(event) =>
-                                    updateSet(
-                                      exerciseIndex,
-                                      setIndex,
-                                      "completed",
-                                      event.target.checked
-                                    )
-                                  }
-                                  className="h-4 w-4 accent-[#38D9D0]"
-                                />
-                                Satz erledigt
-                              </label>
-                            </div>
+                            <label className="col-span-2 flex items-center gap-2 text-sm">
+                              <input
+                                type="checkbox"
+                                checked={set.completed}
+                                onChange={(event) =>
+                                  updateSet(
+                                    exerciseIndex,
+                                    setIndex,
+                                    "completed",
+                                    event.target.checked
+                                  )
+                                }
+                                className="accent-[#38D9D0]"
+                              />
+                              Satz abgeschlossen
+                            </label>
                           </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    onClick={saveWorkout}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#38D9D0] p-3 font-bold text-[#090D12]"
+                  >
+                    <Save size={18} />
+                    Training speichern
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </section>
+
+        <section className="space-y-4">
+          <div>
+            <h2 className="text-xl font-semibold">Trainingshistorie</h2>
+            <p className="mt-1 text-sm text-[#8B9AA7]">
+              {logs.length} gespeicherte Trainingseinheiten
+            </p>
+          </div>
+
+          {logs.length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-[#111923] p-5 text-sm text-[#8B9AA7]">
+              Hier erscheinen deine gespeicherten Trainingseinheiten.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {logs.map((log) => (
+                <div
+                  key={log.id}
+                  className="overflow-hidden rounded-2xl border border-white/10 bg-[#111923]"
+                >
+                  <button
+                    onClick={() => toggleLog(log.id)}
+                    className="flex w-full items-center justify-between gap-3 p-4 text-left"
+                  >
+                    <div>
+                      <div className="font-semibold">{log.dayName}</div>
+                      <div className="mt-1 flex items-center gap-2 text-xs text-[#8B9AA7]">
+                        <CalendarDays size={14} />
+                        {formatDate(log.date)}
+                        <span>·</span>
+                        {log.exercises.length} Übungen
+                      </div>
+                    </div>
+                    {expandedLog === log.id ? (
+                      <ChevronUp size={20} />
+                    ) : (
+                      <ChevronDown size={20} />
+                    )}
+                  </button>
+
+                  {expandedLog === log.id && (
+                    <div className="space-y-4 border-t border-white/10 p-4">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          onClick={() =>
+                            setEditingLog(
+                              editingLog === log.id ? null : log.id
+                            )
+                          }
+                          className="flex items-center gap-2 rounded-lg border border-[#38D9D0]/30 px-3 py-2 text-sm text-[#38D9D0]"
+                        >
+                          {editingLog === log.id ? (
+                            <>
+                              <X size={15} /> Bearbeiten beenden
+                            </>
+                          ) : (
+                            <>
+                              <Pencil size={15} /> Werte bearbeiten
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          onClick={() => deleteLog(log.id)}
+                          className="flex items-center gap-2 rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-400"
+                        >
+                          <Trash2 size={15} />
+                          Training löschen
+                        </button>
+                      </div>
+
+                      {log.exercises.map((exercise, exerciseIndex) => (
+                        <div
+                          key={`${log.id}-${exercise.exerciseId}`}
+                          className="space-y-2"
+                        >
+                          <h3 className="font-semibold">{exercise.name}</h3>
+
+                          {exercise.sets.map((set, setIndex) => (
+                            <div
+                              key={setIndex}
+                              className="rounded-lg bg-[#090D12] p-3"
+                            >
+                              <div className="mb-2 flex items-center justify-between">
+                                <span className="text-xs text-[#8B9AA7]">
+                                  Satz {setIndex + 1}
+                                </span>
+                                {set.completed && (
+                                  <span className="flex items-center gap-1 text-xs text-[#38D9D0]">
+                                    <Check size={13} /> Abgeschlossen
+                                  </span>
+                                )}
+                              </div>
+
+                              {editingLog === log.id ? (
+                                <div className="grid grid-cols-2 gap-2">
+                                  <label className="text-xs text-[#8B9AA7]">
+                                    Gewicht (kg)
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      value={set.actualWeight}
+                                      onChange={(event) =>
+                                        updateSavedSet(
+                                          log.id,
+                                          exerciseIndex,
+                                          setIndex,
+                                          "actualWeight",
+                                          event.target.value
+                                        )
+                                      }
+                                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#111923] p-2 text-sm text-white"
+                                    />
+                                  </label>
+
+                                  <label className="text-xs text-[#8B9AA7]">
+                                    Wiederholungen
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      value={set.actualReps}
+                                      onChange={(event) =>
+                                        updateSavedSet(
+                                          log.id,
+                                          exerciseIndex,
+                                          setIndex,
+                                          "actualReps",
+                                          event.target.value
+                                        )
+                                      }
+                                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#111923] p-2 text-sm text-white"
+                                    />
+                                  </label>
+
+                                  <label className="col-span-2 flex items-center gap-2 text-sm text-white">
+                                    <input
+                                      type="checkbox"
+                                      checked={set.completed}
+                                      onChange={(event) =>
+                                        updateSavedSet(
+                                          log.id,
+                                          exerciseIndex,
+                                          setIndex,
+                                          "completed",
+                                          event.target.checked
+                                        )
+                                      }
+                                      className="accent-[#38D9D0]"
+                                    />
+                                    Satz abgeschlossen
+                                  </label>
+                                </div>
+                              ) : (
+                                <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                                  <span>
+                                    Gewicht:{" "}
+                                    <strong>
+                                      {set.actualWeight === ""
+                                        ? "Nicht eingetragen"
+                                        : formatWeight(Number(set.actualWeight))}
+                                    </strong>
+                                  </span>
+                                  <span>
+                                    Wiederholungen:{" "}
+                                    <strong>
+                                      {set.actualReps || "Nicht eingetragen"}
+                                    </strong>
+                                  </span>
+                                </div>
+                              )}
+
+                              <div className="mt-2 text-xs text-[#8B9AA7]">
+                                Ziel: {set.targetReps} Wdh. · Geplant:{" "}
+                                {formatWeight(set.plannedWeight)}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       ))}
-                    </div>
-                  </section>
-                ))}
-              </div>
 
-              <button
-                onClick={saveWorkout}
-                className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-apex-aqua px-5 py-4 font-bold text-apex-bg"
-              >
-                <Save size={19} />
-                Workout speichern
-              </button>
-            </section>
-          </>
-        )}
+                      {editingLog === log.id && (
+                        <div className="flex items-center gap-2 text-xs text-[#38D9D0]">
+                          <Check size={14} />
+                          Änderungen werden automatisch gespeichert.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );
