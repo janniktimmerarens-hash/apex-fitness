@@ -38,13 +38,49 @@ type EditValues = {
 
 const STORAGE_KEY = "apex-training-plan-v1";
 
+function parseWeights(text: string, sets: number): (number | null)[] | null {
+  if (!text.trim()) {
+    return Array(sets).fill(null);
+  }
+
+  const values = text.split(",").map((value) => value.trim());
+
+  if (values.length !== sets || values.some((value) => value === "")) {
+    return null;
+  }
+
+  const weights = values.map((value) => Number(value));
+
+  if (weights.some((weight) => !Number.isFinite(weight))) {
+    return null;
+  }
+
+  return weights;
+}
+
+function formatWeight(weight: number | null | undefined) {
+  if (weight == null) return "Kein Gewicht";
+
+  if (weight < 0) {
+    return `${Math.abs(weight)} kg Unterstützung`;
+  }
+
+  if (weight === 0) {
+    return "0 kg";
+  }
+
+  return `+${weight} kg`;
+}
+
 export default function TrainingPlanPage() {
   const [days, setDays] = useState<TrainingDay[]>([]);
   const [dayName, setDayName] = useState("");
+
   const [exerciseNames, setExerciseNames] = useState<Record<string, string>>({});
   const [exerciseSets, setExerciseSets] = useState<Record<string, string>>({});
   const [exerciseReps, setExerciseReps] = useState<Record<string, string>>({});
   const [exerciseWeights, setExerciseWeights] = useState<Record<string, string>>({});
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<EditValues>({
     name: "",
@@ -52,6 +88,7 @@ export default function TrainingPlanPage() {
     reps: "8",
     weights: "",
   });
+
   const [loaded, setLoaded] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -97,6 +134,7 @@ export default function TrainingPlanPage() {
 
   function addDay() {
     const name = dayName.trim();
+
     if (!name) return;
 
     savePlan([
@@ -115,22 +153,25 @@ export default function TrainingPlanPage() {
     const name = (exerciseNames[dayId] || "").trim();
     const sets = Number(exerciseSets[dayId] || 3);
     const reps = (exerciseReps[dayId] || "8").trim();
-    const weightText = (exerciseWeights[dayId] || "").trim();
+    const weightText = exerciseWeights[dayId] || "";
 
-    if (!name || !Number.isInteger(sets) || sets < 1 || sets > 20 || !reps) {
+    if (
+      !name ||
+      !Number.isInteger(sets) ||
+      sets < 1 ||
+      sets > 20 ||
+      !reps
+    ) {
       alert("Bitte überprüfe deine Angaben.");
       return;
     }
 
-    const weights = weightText
-      ? weightText.split(",").map((value) => {
-          const number = Number(value.trim());
-          return Number.isFinite(number) && number >= 0 ? number : null;
-        })
-      : Array(sets).fill(null);
+    const weights = parseWeights(weightText, sets);
 
-    if (weightText && (weights.length !== sets || weights.some((w) => w === null))) {
-      alert(`Bitte gib genau ${sets} gültige Gewichte an, getrennt durch Kommas.`);
+    if (!weights) {
+      alert(
+        `Bitte gib genau ${sets} gültige Gewichte an, getrennt durch Kommas. Negative Werte sind erlaubt.`
+      );
       return;
     }
 
@@ -162,18 +203,20 @@ export default function TrainingPlanPage() {
 
   function startEditing(exercise: Exercise) {
     setEditingId(exercise.id);
+
     setEditValues({
       name: exercise.name,
       sets: String(exercise.sets),
       reps: exercise.reps,
       weights: exercise.weights
-        .map((weight) => weight === null ? "" : String(weight))
+        .map((weight) => (weight === null ? "" : String(weight)))
         .join(", "),
     });
   }
 
   function cancelEditing() {
     setEditingId(null);
+
     setEditValues({
       name: "",
       sets: "3",
@@ -186,25 +229,24 @@ export default function TrainingPlanPage() {
     const name = editValues.name.trim();
     const sets = Number(editValues.sets);
     const reps = editValues.reps.trim();
-    const weightText = editValues.weights.trim();
 
-    if (!name || !Number.isInteger(sets) || sets < 1 || sets > 20 || !reps) {
+    if (
+      !name ||
+      !Number.isInteger(sets) ||
+      sets < 1 ||
+      sets > 20 ||
+      !reps
+    ) {
       alert("Bitte überprüfe Name, Satzanzahl und Wiederholungen.");
       return;
     }
 
-    const weights = weightText
-      ? weightText.split(",").map((value) => {
-          const number = Number(value.trim());
-          return Number.isFinite(number) && number >= 0 ? number : null;
-        })
-      : Array(sets).fill(null);
+    const weights = parseWeights(editValues.weights, sets);
 
-    if (
-      weightText &&
-      (weights.length !== sets || weights.some((weight) => weight === null))
-    ) {
-      alert(`Bitte gib genau ${sets} gültige Gewichte an, getrennt durch Kommas.`);
+    if (!weights) {
+      alert(
+        `Bitte gib genau ${sets} gültige Gewichte an, getrennt durch Kommas. Negative Werte sind erlaubt.`
+      );
       return;
     }
 
@@ -281,9 +323,11 @@ export default function TrainingPlanPage() {
           <p className="text-xs font-bold tracking-[0.2em] text-apex-aqua">
             DEINE TRAININGSSTRUKTUR
           </p>
+
           <h1 className="mt-2 text-4xl font-black">
             Trainingsplan<span className="text-apex-aqua">.</span>
           </h1>
+
           <p className="mt-3 text-sm leading-7 text-apex-muted">
             Lege für jeden Satz dein eigenes Zielgewicht und deine
             Zielwiederholungen fest. Du kannst deine Übungen jederzeit bearbeiten.
@@ -293,7 +337,9 @@ export default function TrainingPlanPage() {
         <section className="glass-panel rounded-2xl p-5 sm:p-6">
           <div className="mb-4 flex items-center gap-3">
             <CalendarDays className="text-apex-aqua" size={22} />
-            <h2 className="text-lg font-bold">Trainingstag hinzufügen</h2>
+            <h2 className="text-lg font-bold">
+              Trainingstag hinzufügen
+            </h2>
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -303,6 +349,7 @@ export default function TrainingPlanPage() {
               placeholder="z. B. Rücken, Bizeps"
               className="min-w-0 flex-1 rounded-xl border border-apex-line bg-apex-bg px-4 py-3 text-sm outline-none focus:border-apex-aqua"
             />
+
             <button
               onClick={addDay}
               className="flex items-center justify-center gap-2 rounded-xl bg-apex-aqua px-5 py-3 text-sm font-bold text-apex-bg"
@@ -317,9 +364,11 @@ export default function TrainingPlanPage() {
           {days.length === 0 && (
             <div className="glass-panel rounded-2xl px-6 py-12 text-center">
               <Dumbbell className="mx-auto text-apex-muted" size={34} />
+
               <h2 className="mt-4 text-lg font-bold">
                 Noch keine Trainingstage
               </h2>
+
               <p className="mt-2 text-sm text-apex-muted">
                 Lege oben deinen ersten Trainingstag an.
               </p>
@@ -336,7 +385,10 @@ export default function TrainingPlanPage() {
                   <p className="text-xs font-bold tracking-widest text-apex-aqua">
                     TRAININGSTAG {index + 1}
                   </p>
-                  <h2 className="mt-1 text-xl font-bold">{day.name}</h2>
+
+                  <h2 className="mt-1 text-xl font-bold">
+                    {day.name}
+                  </h2>
                 </div>
 
                 <button
@@ -361,6 +413,7 @@ export default function TrainingPlanPage() {
                             <p className="font-bold text-apex-aqua">
                               Übung bearbeiten
                             </p>
+
                             <button
                               onClick={cancelEditing}
                               className="rounded-lg p-2 text-apex-muted hover:text-apex-text"
@@ -418,13 +471,14 @@ export default function TrainingPlanPage() {
                                   weights: event.target.value,
                                 }))
                               }
-                              placeholder="Gewichte: 75, 80, 85"
+                              placeholder="Gewichte: 75, 80, -20"
                               className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
                             />
                           </div>
 
                           <p className="mt-2 text-xs text-apex-muted">
                             Ein Gewicht pro Satz, durch Kommas getrennt.
+                            Negative Werte bedeuten Unterstützung.
                           </p>
 
                           <div className="mt-4 flex flex-wrap gap-2">
@@ -454,6 +508,7 @@ export default function TrainingPlanPage() {
                               <p className="text-sm font-bold">
                                 {exerciseIndex + 1}. {exercise.name}
                               </p>
+
                               <p className="mt-1 text-xs text-apex-muted">
                                 {exercise.sets} Sätze × {exercise.reps} Wiederholungen
                               </p>
@@ -491,10 +546,9 @@ export default function TrainingPlanPage() {
                                   <span className="text-apex-muted">
                                     Satz {i + 1}
                                   </span>
+
                                   <p className="mt-1 font-bold text-apex-aqua">
-                                    {exercise.weights?.[i] != null
-                                      ? `${exercise.weights[i]} kg`
-                                      : "Kein Gewicht"}
+                                    {formatWeight(exercise.weights?.[i])}
                                   </p>
                                 </div>
                               )
@@ -512,7 +566,9 @@ export default function TrainingPlanPage() {
               )}
 
               <div className="rounded-xl border border-apex-line bg-apex-bg/50 p-4">
-                <p className="mb-3 text-sm font-bold">Übung hinzufügen</p>
+                <p className="mb-3 text-sm font-bold">
+                  Übung hinzufügen
+                </p>
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <input
@@ -562,14 +618,15 @@ export default function TrainingPlanPage() {
                         [day.id]: event.target.value,
                       }))
                     }
-                    placeholder="Gewichte: 75, 80, 85"
+                    placeholder="Gewichte: 75, 80, -20"
                     className="rounded-xl border border-apex-line bg-apex-panel px-3 py-3 text-sm outline-none focus:border-apex-aqua"
                   />
                 </div>
 
                 <p className="mt-2 text-xs text-apex-muted">
-                  Ein Gewicht pro Satz, durch Kommas getrennt. Beispiel:
-                  3 Sätze mit 75, 80 und 85 kg.
+                  Ein Gewicht pro Satz, durch Kommas getrennt.
+                  Beispiel: 75, 80, 85 oder -30, -25, -20.
+                  Negative Werte stehen für Unterstützung.
                 </p>
 
                 <button
@@ -587,8 +644,12 @@ export default function TrainingPlanPage() {
         <div className="mt-6 flex items-center justify-between gap-3 rounded-xl border border-apex-line bg-apex-panel p-4">
           <p className="text-sm text-apex-muted">
             {days.length} Trainingstage ·{" "}
-            {days.reduce((total, day) => total + day.exercises.length, 0)} Übungen
+            {days.reduce(
+              (total, day) => total + day.exercises.length,
+              0
+            )} Übungen
           </p>
+
           <span className="flex items-center gap-2 text-xs font-semibold text-apex-aqua">
             <Save size={16} />
             {saved ? "Gespeichert" : "Automatische Speicherung"}
