@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -11,6 +11,7 @@ import {
   Target,
   Dumbbell,
   CalendarDays,
+  ChartLine,
 } from "lucide-react";
 
 type WorkoutSet = {
@@ -34,14 +35,14 @@ type WorkoutLog = {
   exercises: WorkoutExercise[];
 };
 
-const LOG_KEY = "apex-workout-logs-v1";
-
-type ExerciseSession = {
-  date: string;
+type Session = {
   logId: string;
+  date: string;
   dayName: string;
   exercise: WorkoutExercise;
 };
+
+const LOG_KEY = "apex-workout-logs-v1";
 
 function formatDate(value: string) {
   if (!value) return "Unbekannt";
@@ -49,20 +50,26 @@ function formatDate(value: string) {
   return `${day}.${month}.${year}`;
 }
 
-function formatWeight(weight: number | null) {
-  if (weight === null) return "Kein Gewicht";
-  if (weight < 0) return `${Math.abs(weight)} kg Unterstützung`;
-  return `${weight} kg`;
+function formatWeight(value: number | null) {
+  if (value === null) return "Nicht eingetragen";
+  if (value < 0) return `${Math.abs(value)} kg Unterstützung`;
+  return `${value} kg`;
 }
 
 function getTarget(set: WorkoutSet) {
-  const value = Number.parseInt(set.targetReps, 10);
-  return Number.isFinite(value) && value >= 0 ? value : null;
+  const value = Number(set.targetReps);
+  return set.targetReps !== "" &&
+    Number.isFinite(value) &&
+    value >= 0
+    ? value
+    : null;
 }
 
 function getActual(set: WorkoutSet) {
   const value = Number(set.actualReps);
-  return set.actualReps !== "" && Number.isFinite(value) && value >= 0
+  return set.actualReps !== "" &&
+    Number.isFinite(value) &&
+    value >= 0
     ? value
     : null;
 }
@@ -70,7 +77,7 @@ function getActual(set: WorkoutSet) {
 function getAnalysis(exercise: WorkoutExercise) {
   let targetTotal = 0;
   let actualTotal = 0;
-  let allReached = true;
+  let allReached = exercise.sets.length > 0;
   let enteredSets = 0;
   let validTargets = true;
 
@@ -94,9 +101,7 @@ function getAnalysis(exercise: WorkoutExercise) {
     enteredSets++;
     actualTotal += actual;
 
-    if (actual < target) {
-      allReached = false;
-    }
+    if (actual < target) allReached = false;
   });
 
   return {
@@ -105,7 +110,6 @@ function getAnalysis(exercise: WorkoutExercise) {
     allReached:
       validTargets &&
       enteredSets === exercise.sets.length &&
-      exercise.sets.length > 0 &&
       allReached,
     enteredSets,
     totalSets: exercise.sets.length,
@@ -114,9 +118,8 @@ function getAnalysis(exercise: WorkoutExercise) {
 
 function getAverageWeight(exercise: WorkoutExercise) {
   const values = exercise.sets
-    .map((set) => set.actualWeight)
-    .filter((value) => value !== "")
-    .map(Number)
+    .filter((set) => set.actualWeight.trim() !== "")
+    .map((set) => Number(set.actualWeight))
     .filter(Number.isFinite);
 
   if (values.length === 0) return null;
@@ -124,83 +127,206 @@ function getAverageWeight(exercise: WorkoutExercise) {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
+function LineChart({
+  values,
+  labels,
+  unit,
+  title,
+}: {
+  values: number[];
+  labels: string[];
+  unit: string;
+  title: string;
+}) {
+  const width = 320;
+  const height = 155;
+  const left = 30;
+  const right = 12;
+  const top = 18;
+  const bottom = 25;
+
+  const minValue = Math.min(...values);
+  const maxValue = Math.max(...values);
+  const padding = maxValue === minValue
+    ? Math.max(Math.abs(maxValue) * 0.15, 1)
+    : (maxValue - minValue) * 0.15;
+
+  const low = minValue - padding;
+  const high = maxValue + padding;
+
+  const points = values.map((value, index) => {
+    const x =
+      values.length === 1
+        ? width / 2
+        : left +
+          (index / (values.length - 1)) * (width - left - right);
+
+    const y =
+      top +
+      ((high - value) / (high - low)) * (height - top - bottom);
+
+    return { x, y, value };
+  });
+
+  const pointString = points
+    .map((point) => `${point.x},${point.y}`)
+    .join(" ");
+
+  return (
+    <div className="rounded-xl bg-[#090D12] p-3">
+      <div className="mb-2 text-sm font-semibold">{title}</div>
+
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full overflow-visible"
+        role="img"
+        aria-label={`${title}: ${values.join(", ")}`}
+      >
+        {[0, 1, 2].map((line) => {
+          const y = top + (line / 2) * (height - top - bottom);
+          return (
+            <line
+              key={line}
+              x1={left}
+              x2={width - right}
+              y1={y}
+              y2={y}
+              stroke="#263441"
+              strokeWidth="1"
+              strokeDasharray="4 4"
+            />
+          );
+        })}
+
+        {values.length > 1 && (
+          <polyline
+            points={pointString}
+            fill="none"
+            stroke="#38D9D0"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {points.map((point, index) => (
+          <g key={index}>
+            <circle
+              cx={point.x}
+              cy={point.y}
+              r="4"
+              fill="#38D9D0"
+              stroke="#090D12"
+              strokeWidth="2"
+            />
+            <text
+              x={point.x}
+              y={point.y - 10}
+              textAnchor="middle"
+              fill="#EDF5F7"
+              fontSize="10"
+            >
+              {Number(point.value.toFixed(1))}
+            </text>
+            <text
+              x={point.x}
+              y={height - 5}
+              textAnchor="middle"
+              fill="#8B9AA7"
+              fontSize="9"
+            >
+              {labels[index]}
+            </text>
+          </g>
+        ))}
+      </svg>
+
+      <div className="text-right text-xs text-[#8B9AA7]">{unit}</div>
+    </div>
+  );
+}
+
 export default function AnalysisPage() {
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
+  const [selectedId, setSelectedId] = useState("");
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem(LOG_KEY);
       if (saved) {
-        setLogs(JSON.parse(saved));
+        const parsed = JSON.parse(saved) as WorkoutLog[];
+        setLogs(parsed);
       }
     } catch {
       setLogs([]);
     }
-
     setLoaded(true);
   }, []);
 
-  const sessions: ExerciseSession[] = logs.flatMap((log) =>
-    log.exercises.map((exercise) => ({
-      date: log.date,
-      logId: log.id,
-      dayName: log.dayName,
-      exercise,
-    }))
+  const sessions: Session[] = useMemo(
+    () =>
+      logs.flatMap((log) =>
+        log.exercises.map((exercise) => ({
+          logId: log.id,
+          date: log.date,
+          dayName: log.dayName,
+          exercise,
+        }))
+      ),
+    [logs]
   );
 
-  const exerciseNames = Array.from(
-    new Map(
-      sessions.map((session) => [
-        session.exercise.exerciseId || session.exercise.name,
-        session.exercise.name,
-      ])
-    ).entries()
-  );
+  const exerciseOptions = useMemo(() => {
+    const map = new Map<string, string>();
 
-  const exerciseAnalyses = exerciseNames.map(([id, name]) => {
-    const history = sessions
-      .filter(
-        (session) =>
-          (session.exercise.exerciseId || session.exercise.name) === id
-      )
-      .sort((a, b) => b.date.localeCompare(a.date));
+    sessions.forEach((session) => {
+      const id = session.exercise.exerciseId || session.exercise.name;
+      if (!map.has(id)) map.set(id, session.exercise.name);
+    });
 
-    const latest = history[0];
-    const previous = history[1];
+    return Array.from(map.entries());
+  }, [sessions]);
 
-    const currentAnalysis = getAnalysis(latest.exercise);
-    const previousAnalysis = previous
-      ? getAnalysis(previous.exercise)
-      : null;
+  useEffect(() => {
+    if (
+      exerciseOptions.length > 0 &&
+      !exerciseOptions.some(([id]) => id === selectedId)
+    ) {
+      setSelectedId(exerciseOptions[0][0]);
+    }
+  }, [exerciseOptions, selectedId]);
 
-    const repDifference = previousAnalysis
-      ? currentAnalysis.actualTotal - previousAnalysis.actualTotal
-      : null;
+  const history = sessions
+    .filter(
+      (session) =>
+        (session.exercise.exerciseId || session.exercise.name) === selectedId
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
 
-    const currentWeight = getAverageWeight(latest.exercise);
-    const previousWeight = previous
-      ? getAverageWeight(previous.exercise)
-      : null;
+  const latest = history[history.length - 1];
+  const previous = history[history.length - 2];
 
-    return {
-      id,
-      name,
-      history,
-      latest,
-      previous,
-      currentAnalysis,
-      previousAnalysis,
-      repDifference,
-      currentWeight,
-      previousWeight,
-    };
-  });
+  const latestAnalysis = latest ? getAnalysis(latest.exercise) : null;
+  const previousAnalysis = previous
+    ? getAnalysis(previous.exercise)
+    : null;
 
-  const completedCount = exerciseAnalyses.filter(
-    (item) => item.currentAnalysis.allReached
+  const completedCount = sessions.filter((session) =>
+    getAnalysis(session.exercise).allReached
   ).length;
+
+  const repValues = history.map(
+    (session) => getAnalysis(session.exercise).actualTotal
+  );
+
+  const weightValues = history
+    .map((session) => getAverageWeight(session.exercise))
+    .filter((value): value is number => value !== null);
+
+  const weightLabels = history
+    .filter((session) => getAverageWeight(session.exercise) !== null)
+    .map((session) => formatDate(session.date).slice(0, 5));
 
   if (!loaded) {
     return (
@@ -223,28 +349,24 @@ export default function AnalysisPage() {
 
         <header>
           <div className="mb-2 flex items-center gap-2 text-[#38D9D0]">
-            <TrendingUp size={22} />
+            <ChartLine size={22} />
             <span className="text-sm font-semibold tracking-widest">
               APEX ANALYSE
             </span>
           </div>
-
           <h1 className="text-3xl font-bold">Leistungsentwicklung</h1>
           <p className="mt-2 text-sm text-[#8B9AA7]">
-            Vergleiche deine Übungen und erkenne deine Entwicklung.
+            Verfolge deine Entwicklung über mehrere Trainingseinheiten.
           </p>
         </header>
 
-        {exerciseAnalyses.length === 0 ? (
+        {exerciseOptions.length === 0 ? (
           <div className="rounded-2xl border border-white/10 bg-[#111923] p-6 text-center">
-            <Dumbbell
-              size={32}
-              className="mx-auto mb-3 text-[#38D9D0]"
-            />
-            <h2 className="font-semibold">Noch keine Daten vorhanden</h2>
+            <Dumbbell size={32} className="mx-auto mb-3 text-[#38D9D0]" />
+            <h2 className="font-semibold">Noch keine Trainingsdaten</h2>
             <p className="mt-2 text-sm text-[#8B9AA7]">
-              Speichere zuerst eine Trainingseinheit. Danach kann APEX deine
-              Leistung analysieren.
+              Speichere zuerst eine Trainingseinheit, damit APEX deine
+              Entwicklung darstellen kann.
             </p>
             <Link
               href="/training/workout"
@@ -262,10 +384,7 @@ export default function AnalysisPage() {
                   Übungen
                 </div>
                 <div className="text-3xl font-bold">
-                  {exerciseAnalyses.length}
-                </div>
-                <div className="mt-1 text-xs text-[#8B9AA7]">
-                  Mit gespeicherten Daten
+                  {exerciseOptions.length}
                 </div>
               </div>
 
@@ -275,202 +394,207 @@ export default function AnalysisPage() {
                   Ziele erreicht
                 </div>
                 <div className="text-3xl font-bold text-[#38D9D0]">
-                  {completedCount}/{exerciseAnalyses.length}
+                  {completedCount}
                 </div>
                 <div className="mt-1 text-xs text-[#8B9AA7]">
-                  Bei der letzten Einheit
+                  Erfolgreiche Übungseinheiten
                 </div>
               </div>
             </section>
 
-            <section className="space-y-4">
-              <h2 className="text-xl font-semibold">Deine Übungen</h2>
+            <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
+              <h2 className="text-lg font-semibold">Übung auswählen</h2>
+              <select
+                value={selectedId}
+                onChange={(event) => setSelectedId(event.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-[#090D12] p-3 text-white"
+              >
+                {exerciseOptions.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-[#8B9AA7]">
+                {history.length} gespeicherte Trainingseinheit(en) für diese
+                Übung.
+              </p>
+            </section>
 
-              {exerciseAnalyses.map((item) => {
-                const analysis = item.currentAnalysis;
+            {latest && latestAnalysis && (
+              <>
+                <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111923] p-4">
+                  <div>
+                    <h2 className="text-xl font-semibold">
+                      {latest.exercise.name}
+                    </h2>
+                    <div className="mt-1 flex items-center gap-2 text-xs text-[#8B9AA7]">
+                      <CalendarDays size={13} />
+                      Letztes Training: {formatDate(latest.date)}
+                    </div>
+                  </div>
 
-                return (
-                  <article
-                    key={item.id}
-                    className="space-y-4 rounded-2xl border border-white/10 bg-[#111923] p-4"
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-[#090D12] p-3">
+                      <div className="text-xs text-[#8B9AA7]">
+                        Tatsächliche Wdh.
+                      </div>
+                      <div className="mt-1 text-2xl font-bold">
+                        {latestAnalysis.actualTotal}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#090D12] p-3">
+                      <div className="text-xs text-[#8B9AA7]">
+                        Geplante Wdh.
+                      </div>
+                      <div className="mt-1 text-2xl font-bold">
+                        {latestAnalysis.targetTotal}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className={
+                      latestAnalysis.allReached
+                        ? "rounded-xl bg-[#38D9D0]/10 p-3 text-sm text-[#38D9D0]"
+                        : "rounded-xl bg-amber-500/10 p-3 text-sm text-amber-400"
+                    }
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h3 className="text-lg font-semibold">
-                          {item.name}
-                        </h3>
-                        <div className="mt-1 flex items-center gap-2 text-xs text-[#8B9AA7]">
-                          <CalendarDays size={13} />
-                          Letztes Training: {formatDate(item.latest.date)}
-                        </div>
-                      </div>
+                    {latestAnalysis.allReached
+                      ? "Gesamtziel erreicht – alle Sätze haben ihr Wiederholungsziel geschafft."
+                      : "Gesamtziel noch nicht erreicht – mindestens ein Satz hat sein Ziel verfehlt oder es fehlen Angaben."}
+                  </div>
 
-                      {analysis.allReached ? (
-                        <span className="rounded-lg bg-[#38D9D0]/10 px-2 py-1 text-xs font-semibold text-[#38D9D0]">
-                          Ziel erreicht
-                        </span>
-                      ) : (
-                        <span className="rounded-lg bg-amber-500/10 px-2 py-1 text-xs font-semibold text-amber-400">
-                          Ziel offen
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="rounded-xl bg-[#090D12] p-3">
-                        <div className="text-xs text-[#8B9AA7]">
-                          Tatsächliche Wdh.
-                        </div>
-                        <div className="mt-1 text-2xl font-bold">
-                          {analysis.actualTotal}
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl bg-[#090D12] p-3">
-                        <div className="text-xs text-[#8B9AA7]">
-                          Geplante Wdh.
-                        </div>
-                        <div className="mt-1 text-2xl font-bold">
-                          {analysis.targetTotal}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex justify-between text-xs text-[#8B9AA7]">
-                        <span>Gesamtleistung</span>
-                        <span>
-                          {analysis.actualTotal} / {analysis.targetTotal}
-                        </span>
-                      </div>
-
-                      <div className="h-2 overflow-hidden rounded-full bg-[#090D12]">
-                        <div
-                          className="h-full rounded-full bg-[#38D9D0]"
-                          style={{
-                            width:
-                              analysis.targetTotal > 0
-                                ? `${Math.min(
-                                    100,
-                                    (analysis.actualTotal /
-                                      analysis.targetTotal) *
-                                      100
-                                  )}%`
-                                : "0%",
-                          }}
-                        />
-                      </div>
-                    </div>
-
+                  {previous && previousAnalysis && (
                     <div className="rounded-xl bg-[#090D12] p-3">
                       <div className="text-xs text-[#8B9AA7]">
                         Vergleich zur vorherigen Einheit
                       </div>
-
-                      {item.previous && item.previousAnalysis ? (
-                        <div className="mt-2 flex items-center gap-2">
-                          {item.repDifference! > 0 ? (
-                            <TrendingUp
-                              size={19}
-                              className="text-[#38D9D0]"
-                            />
-                          ) : item.repDifference! < 0 ? (
-                            <TrendingDown
-                              size={19}
-                              className="text-amber-400"
-                            />
-                          ) : (
-                            <Minus size={19} className="text-[#8B9AA7]" />
-                          )}
-
-                          <span className="font-semibold">
-                            {item.repDifference! > 0
-                              ? `+${item.repDifference} Wiederholungen`
-                              : item.repDifference! < 0
-                                ? `${item.repDifference} Wiederholungen`
-                                : "Gleiche Wiederholungsanzahl"}
-                          </span>
-                        </div>
-                      ) : (
-                        <p className="mt-2 text-sm text-[#8B9AA7]">
-                          Noch kein vorheriges Training zum Vergleichen.
-                        </p>
-                      )}
-
-                      {item.previous && (
-                        <p className="mt-1 text-xs text-[#8B9AA7]">
-                          Vorheriges Training:{" "}
-                          {formatDate(item.previous.date)}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="text-xs font-semibold text-[#8B9AA7]">
-                        Sätze der letzten Einheit
+                      <div className="mt-2 flex items-center gap-2">
+                        {latestAnalysis.actualTotal >
+                        previousAnalysis.actualTotal ? (
+                          <TrendingUp
+                            size={19}
+                            className="text-[#38D9D0]"
+                          />
+                        ) : latestAnalysis.actualTotal <
+                          previousAnalysis.actualTotal ? (
+                          <TrendingDown
+                            size={19}
+                            className="text-amber-400"
+                          />
+                        ) : (
+                          <Minus size={19} className="text-[#8B9AA7]" />
+                        )}
+                        <span className="font-semibold">
+                          {latestAnalysis.actualTotal -
+                            previousAnalysis.actualTotal >
+                          0
+                            ? `+${latestAnalysis.actualTotal - previousAnalysis.actualTotal}`
+                            : latestAnalysis.actualTotal -
+                                previousAnalysis.actualTotal}{" "}
+                          Wiederholungen insgesamt
+                        </span>
                       </div>
+                    </div>
+                  )}
+                </section>
 
-                      {item.latest.exercise.sets.map((set, index) => {
-                        const actual = getActual(set);
-                        const target = getTarget(set);
-                        const reached =
-                          actual !== null &&
-                          target !== null &&
-                          actual >= target;
+                <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
+                  <h2 className="text-xl font-semibold">
+                    Verlauf der Wiederholungen
+                  </h2>
+                  {history.length > 1 ? (
+                    <LineChart
+                      values={repValues}
+                      labels={history.map((item) =>
+                        formatDate(item.date).slice(0, 5)
+                      )}
+                      unit="Wiederholungen insgesamt"
+                      title="Erreichte Wiederholungen"
+                    />
+                  ) : (
+                    <p className="text-sm text-[#8B9AA7]">
+                      Für einen Verlauf benötigst du mindestens zwei
+                      gespeicherte Einheiten dieser Übung.
+                    </p>
+                  )}
+                </section>
 
-                        return (
-                          <div
-                            key={index}
-                            className="flex items-center justify-between rounded-lg bg-[#090D12] px-3 py-2 text-sm"
-                          >
-                            <span className="text-[#8B9AA7]">
-                              Satz {index + 1}
-                            </span>
-                            <span>
-                              {actual === null ? "–" : actual} /{" "}
-                              {target === null ? "–" : target} Wdh.
-                            </span>
-                            <span
-                              className={
-                                reached
-                                  ? "text-[#38D9D0]"
-                                  : "text-amber-400"
-                              }
-                            >
-                              {reached ? "Erreicht" : "Offen"}
-                            </span>
+                <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
+                  <h2 className="text-xl font-semibold">
+                    Verlauf der Gewichte
+                  </h2>
+                  {weightValues.length > 1 ? (
+                    <>
+                      <LineChart
+                        values={weightValues}
+                        labels={weightLabels}
+                        unit="Durchschnittliches Gewicht pro Satz (kg)"
+                        title="Durchschnitt der eingetragenen Satzgewichte"
+                      />
+                      <p className="text-xs text-[#8B9AA7]">
+                        Negative Werte stehen für Unterstützung. Ein höherer
+                        Wert bedeutet hier mehr zusätzliches Gewicht oder
+                        weniger Unterstützung. Die Durchschnittswerte sind
+                        nur ein Überblick, da sich die Satzgewichte innerhalb
+                        einer Einheit unterscheiden können.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-sm text-[#8B9AA7]">
+                      Für einen Gewichtsverlauf benötigst du mindestens zwei
+                      Einheiten mit eingetragenen Gewichten.
+                    </p>
+                  )}
+                </section>
+
+                <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
+                  <h2 className="text-xl font-semibold">
+                    Einzelne Trainingseinheiten
+                  </h2>
+
+                  {[...history].reverse().map((session) => {
+                    const result = getAnalysis(session.exercise);
+                    const average = getAverageWeight(session.exercise);
+
+                    return (
+                      <div
+                        key={session.logId}
+                        className="rounded-xl bg-[#090D12] p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-semibold">
+                              {formatDate(session.date)}
+                            </div>
+                            <div className="text-xs text-[#8B9AA7]">
+                              {session.dayName}
+                            </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="text-right">
+                            <div className="font-semibold">
+                              {result.actualTotal} / {result.targetTotal}
+                            </div>
+                            <div className="text-xs text-[#8B9AA7]">
+                              Wiederholungen
+                            </div>
+                          </div>
+                        </div>
 
-                    <div className="border-t border-white/10 pt-3">
-                      <div className="text-xs text-[#8B9AA7]">
-                        Gewichte der letzten Einheit
+                        <div className="mt-2 text-xs text-[#8B9AA7]">
+                          {result.allReached
+                            ? "Gesamtziel erreicht"
+                            : "Gesamtziel nicht erreicht"}
+                          {average !== null &&
+                            ` · Ø ${formatWeight(average)}`}
+                        </div>
                       </div>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {item.latest.exercise.sets.map((set, index) => (
-                          <span
-                            key={index}
-                            className="rounded-lg bg-[#090D12] px-3 py-2 text-xs"
-                          >
-                            S{index + 1}:{" "}
-                            {set.actualWeight === ""
-                              ? "–"
-                              : formatWeight(Number(set.actualWeight))}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="text-xs text-[#8B9AA7]">
-                      {item.history.length} gespeicherte Einheit(en) für diese
-                      Übung
-                    </div>
-                  </article>
-                );
-              })}
-            </section>
+                    );
+                  })}
+                </section>
+              </>
+            )}
           </>
         )}
       </div>
