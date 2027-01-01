@@ -5,31 +5,44 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   TrendingUp,
   TrendingDown,
   Minus,
-  Target,
+  Activity,
   Dumbbell,
   CalendarDays,
-  ChartLine,
-  Activity,
   Info,
-  Save,
-  ChevronDown,
-  ChevronUp,
-  BookOpen,
+  AlertTriangle,
+  CheckCircle2,
+  CircleHelp,
+  RotateCcw,
 } from "lucide-react";
 
+import {
+  MUSCLES,
+  getMuscleInfo,
+  type MuscleId,
+} from "../../../lib/exercise-database";
+
+import { findExerciseAnywhere } from "../../../lib/exercise-lookup";
+
+const LOG_KEY = "apex-workout-logs-v1";
+const PLAN_KEY = "apex-training-plan-v1";
+
 type WorkoutSet = {
-  plannedWeight: number | null;
-  actualWeight: string;
-  targetReps: string;
-  actualReps: string;
-  completed: boolean;
+  targetReps?: string | number;
+  actualReps?: string | number;
+  targetWeight?: number | null;
+  actualWeight?: number | null;
+  weight?: number | null;
+  completed?: boolean;
 };
 
 type WorkoutExercise = {
-  exerciseId: string;
+  id?: string;
+  exerciseId?: string;
   name: string;
   sets: WorkoutSet[];
 };
@@ -37,7 +50,7 @@ type WorkoutExercise = {
 type WorkoutLog = {
   id: string;
   date: string;
-  dayName: string;
+  dayName?: string;
   exercises: WorkoutExercise[];
 };
 
@@ -55,384 +68,311 @@ type TrainingDay = {
   exercises: TrainingExercise[];
 };
 
-type Session = {
-  logId: string;
-  date: string;
-  dayName: string;
-  exercise: WorkoutExercise;
-};
+type MuscleStatus = "good" | "partial" | "none" | "unknown";
 
-type MuscleId =
-  | "chest"
-  | "shoulders"
-  | "triceps"
-  | "biceps"
-  | "forearms"
-  | "abs"
-  | "back"
-  | "lowerBack"
-  | "glutes"
-  | "quads"
-  | "hamstrings"
-  | "calves";
-
-type MuscleMapping = {
-  primary: MuscleId[];
-  secondary: MuscleId[];
-};
-
-type MappingStore = Record<string, MuscleMapping>;
-
-type Coverage = {
+type MuscleCoverage = {
+  id: MuscleId;
   direct: number;
   indirect: number;
-  score: number;
-  status: "good" | "partial" | "none" | "unknown";
+  effective: number;
+  status: MuscleStatus;
 };
 
-const LOG_KEY = "apex-workout-logs-v1";
-const PLAN_KEY = "apex-training-plan-v1";
-const MAPPING_KEY = "apex-exercise-muscle-map-v1";
-
-const MUSCLES: { id: MuscleId; name: string; side: "front" | "back" }[] = [
-  { id: "chest", name: "Brust", side: "front" },
-  { id: "shoulders", name: "Schultern", side: "front" },
-  { id: "triceps", name: "Trizeps", side: "back" },
-  { id: "biceps", name: "Bizeps", side: "front" },
-  { id: "forearms", name: "Unterarme", side: "front" },
-  { id: "abs", name: "Bauch", side: "front" },
-  { id: "back", name: "Rücken", side: "back" },
-  { id: "lowerBack", name: "Unterer Rücken", side: "back" },
-  { id: "glutes", name: "Gesäß", side: "back" },
-  { id: "quads", name: "Oberschenkel vorne", side: "front" },
-  { id: "hamstrings", name: "Oberschenkel hinten", side: "back" },
-  { id: "calves", name: "Waden", side: "back" },
-];
-
-const MUSCLE_NAMES: Record<MuscleId, string> = {
-  chest: "Brust",
-  shoulders: "Schultern",
-  triceps: "Trizeps",
-  biceps: "Bizeps",
-  forearms: "Unterarme",
-  abs: "Bauch",
-  back: "Rücken",
-  lowerBack: "Unterer Rücken",
-  glutes: "Gesäß",
-  quads: "Oberschenkel vorne",
-  hamstrings: "Oberschenkel hinten",
-  calves: "Waden",
+type ExerciseCoverage = {
+  name: string;
+  sets: number;
+  mapped: boolean;
 };
 
-// Nur eindeutige, häufig verwendete Übungsnamen werden automatisch erkannt.
-// Unbekannte Übungen müssen manuell zugeordnet werden.
-const EXERCISE_LIBRARY: {
-  names: string[];
-  primary: MuscleId[];
-  secondary: MuscleId[];
-}[] = [
-  {
-    names: ["bankdrücken", "bench press", "brustpresse", "chest press"],
-    primary: ["chest"],
-    secondary: ["triceps", "shoulders"],
-  },
-  {
-    names: ["schrägbankdrücken", "incline bench press"],
-    primary: ["chest", "shoulders"],
-    secondary: ["triceps"],
-  },
-  {
-    names: ["liegestütze", "push ups", "push-up"],
-    primary: ["chest"],
-    secondary: ["triceps", "shoulders", "abs"],
-  },
-  {
-    names: ["butterfly", "pec deck", "cable fly", "kabelzug fliegende"],
-    primary: ["chest"],
-    secondary: ["shoulders"],
-  },
-  {
-    names: ["schulterdrücken", "shoulder press", "overhead press"],
-    primary: ["shoulders"],
-    secondary: ["triceps"],
-  },
-  {
-    names: ["seitheben", "lateral raises"],
-    primary: ["shoulders"],
-    secondary: ["forearms"],
-  },
-  {
-    names: ["frontheben", "front raises"],
-    primary: ["shoulders"],
-    secondary: [],
-  },
-  {
-    names: ["face pulls", "face pull"],
-    primary: ["shoulders", "back"],
-    secondary: ["biceps"],
-  },
-  {
-    names: ["latziehen", "lat pulldown", "klimmzüge", "pull ups", "chin ups"],
-    primary: ["back"],
-    secondary: ["biceps", "forearms"],
-  },
-  {
-    names: ["rudern", "rowing", "kabelrudern", "langhantelrudern", "t-bar row"],
-    primary: ["back"],
-    secondary: ["biceps", "forearms", "lowerBack"],
-  },
-  {
-    names: ["vorgebeugtes rudern", "bent over row"],
-    primary: ["back"],
-    secondary: ["biceps", "forearms", "lowerBack"],
-  },
-  {
-    names: ["bizepscurls", "bizeps curls", "biceps curls", "hammercurls", "hammer curls"],
-    primary: ["biceps"],
-    secondary: ["forearms"],
-  },
-  {
-    names: ["trizepsdrücken", "triceps pushdown", "kabeldrücken"],
-    primary: ["triceps"],
-    secondary: ["forearms"],
-  },
-  {
-    names: ["dips"],
-    primary: ["triceps", "chest"],
-    secondary: ["shoulders"],
-  },
-  {
-    names: ["kniebeugen", "squats", "beinpresse", "leg press"],
-    primary: ["quads", "glutes"],
-    secondary: ["hamstrings", "abs"],
-  },
-  {
-    names: ["beinstrecker", "leg extension"],
-    primary: ["quads"],
-    secondary: [],
-  },
-  {
-    names: ["beinbeuger", "leg curl", "lying leg curl", "seated leg curl"],
-    primary: ["hamstrings"],
-    secondary: ["calves"],
-  },
-  {
-    names: ["rumänisches kreuzheben", "romanian deadlift", "rdl"],
-    primary: ["hamstrings", "glutes"],
-    secondary: ["lowerBack", "forearms"],
-  },
-  {
-    names: ["kreuzheben", "deadlift"],
-    primary: ["glutes", "hamstrings", "lowerBack"],
-    secondary: ["back", "forearms", "quads"],
-  },
-  {
-    names: ["wadenheben", "calf raises"],
-    primary: ["calves"],
-    secondary: [],
-  },
-  {
-    names: ["crunches", "crunch", "sit ups", "sit-ups"],
-    primary: ["abs"],
-    secondary: [],
-  },
-  {
-    names: ["plank", "unterarmstütz"],
-    primary: ["abs"],
-    secondary: ["shoulders"],
-  },
-  {
-    names: ["hyperextensions", "rückenstrecker", "back extensions"],
-    primary: ["lowerBack"],
-    secondary: ["glutes", "hamstrings"],
-  },
-];
+type ChartPoint = {
+  date: string;
+  reps: number;
+  weight: number | null;
+};
 
-function normalizeName(name: string) {
-  return name
-    .toLowerCase()
-    .trim()
-    .replace(/[ä]/g, "ae")
-    .replace(/[ö]/g, "oe")
-    .replace(/[ü]/g, "ue")
-    .replace(/ß/g, "ss")
-    .replace(/[^a-z0-9 ]/g, " ")
-    .replace(/\s+/g, " ");
+function readStorage<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
-function getAutomaticMapping(name: string): MuscleMapping | null {
-  const normalized = normalizeName(name);
+function toNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
 
-  const match = EXERCISE_LIBRARY.find((item) =>
-    item.names.some((alias) => normalizeName(alias) === normalized)
-  );
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value.replace(",", "."));
+    return Number.isFinite(parsed) ? parsed : null;
+  }
 
-  if (!match) return null;
-
-  return {
-    primary: match.primary,
-    secondary: match.secondary,
-  };
+  return null;
 }
 
 function formatDate(value: string) {
-  if (!value) return "Unbekannt";
-  const [year, month, day] = value.split("-");
-  return `${day}.${month}.${year}`;
+  const date = new Date(`${value}T12:00:00`);
+
+  if (Number.isNaN(date.getTime())) return value;
+
+  return date.toLocaleDateString("de-DE", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
 }
 
 function formatWeight(value: number | null) {
-  if (value === null) return "Nicht eingetragen";
-  if (value < 0) return `${Math.abs(value)} kg Unterstützung`;
+  if (value === null) return "–";
+
+  if (value < 0) {
+    return `${Math.abs(value)} kg Unterstützung`;
+  }
+
   return `${value} kg`;
 }
 
-function getTarget(set: WorkoutSet) {
-  const value = Number(set.targetReps);
-  return set.targetReps !== "" &&
-    Number.isFinite(value) &&
-    value >= 0
-    ? value
-    : null;
+function statusColor(status: MuscleStatus) {
+  switch (status) {
+    case "good":
+      return {
+        bg: "bg-emerald-500/15",
+        border: "border-emerald-500/40",
+        text: "text-emerald-400",
+        dot: "bg-emerald-400",
+      };
+    case "partial":
+      return {
+        bg: "bg-amber-500/15",
+        border: "border-amber-500/40",
+        text: "text-amber-400",
+        dot: "bg-amber-400",
+      };
+    case "none":
+      return {
+        bg: "bg-red-500/15",
+        border: "border-red-500/40",
+        text: "text-red-400",
+        dot: "bg-red-400",
+      };
+    default:
+      return {
+        bg: "bg-slate-500/15",
+        border: "border-slate-500/40",
+        text: "text-slate-400",
+        dot: "bg-slate-400",
+      };
+  }
 }
 
-function getActual(set: WorkoutSet) {
-  const value = Number(set.actualReps);
-  return set.actualReps !== "" &&
-    Number.isFinite(value) &&
-    value >= 0
-    ? value
-    : null;
+function statusLabel(status: MuscleStatus) {
+  switch (status) {
+    case "good":
+      return "Im Plan berücksichtigt";
+    case "partial":
+      return "Gering berücksichtigt";
+    case "none":
+      return "Nicht berücksichtigt";
+    default:
+      return "Daten unvollständig";
+  }
 }
 
-function getAnalysis(exercise: WorkoutExercise) {
-  let targetTotal = 0;
-  let actualTotal = 0;
-  let allReached = exercise.sets.length > 0;
-  let enteredSets = 0;
-  let validTargets = true;
+function StatusDot({ status }: { status: MuscleStatus }) {
+  const colors = statusColor(status);
 
-  exercise.sets.forEach((set) => {
-    const target = getTarget(set);
-    const actual = getActual(set);
+  return (
+    <span
+      className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${colors.dot}`}
+    />
+  );
+}
 
-    if (target === null) {
-      validTargets = false;
-      allReached = false;
-      return;
+function getCoverageStatus(
+  direct: number,
+  indirect: number,
+  hasUnknownExercises: boolean
+): MuscleStatus {
+  const effective = direct + indirect * 0.5;
+
+  // Diese Grenzen sind eine interne Orientierung und keine
+  // wissenschaftlich festgelegten Trainingsvorgaben.
+  if (effective >= 4) return "good";
+  if (effective > 0) return "partial";
+  if (hasUnknownExercises) return "unknown";
+
+  return "none";
+}
+
+function calculateCoverage(days: TrainingDay[]) {
+  const direct: Record<string, number> = {};
+  const indirect: Record<string, number> = {};
+  const exerciseResults: ExerciseCoverage[] = [];
+
+  let hasUnknownExercises = false;
+
+  for (const day of days) {
+    for (const exercise of day.exercises ?? []) {
+      const setCount = Math.max(0, Number(exercise.sets) || 0);
+      const definition = findExerciseAnywhere(exercise.name);
+
+      exerciseResults.push({
+        name: exercise.name,
+        sets: setCount,
+        mapped: Boolean(definition),
+      });
+
+      if (!definition) {
+        hasUnknownExercises = true;
+        continue;
+      }
+
+      for (const muscleId of definition.primaryMuscles) {
+        direct[muscleId] = (direct[muscleId] ?? 0) + setCount;
+      }
+
+      for (const muscleId of definition.secondaryMuscles) {
+        indirect[muscleId] = (indirect[muscleId] ?? 0) + setCount;
+      }
     }
+  }
 
-    targetTotal += target;
+  const muscles: MuscleCoverage[] = MUSCLES.map((muscle) => {
+    const directSets = direct[muscle.id] ?? 0;
+    const indirectSets = indirect[muscle.id] ?? 0;
 
-    if (actual === null) {
-      allReached = false;
-      return;
-    }
-
-    enteredSets++;
-    actualTotal += actual;
-
-    if (actual < target) allReached = false;
+    return {
+      id: muscle.id,
+      direct: directSets,
+      indirect: indirectSets,
+      effective: directSets + indirectSets * 0.5,
+      status: getCoverageStatus(
+        directSets,
+        indirectSets,
+        hasUnknownExercises
+      ),
+    };
   });
 
   return {
-    targetTotal,
-    actualTotal,
-    allReached:
-      validTargets &&
-      enteredSets === exercise.sets.length &&
-      allReached,
-    enteredSets,
-    totalSets: exercise.sets.length,
+    muscles,
+    exerciseResults,
+    hasUnknownExercises,
   };
 }
 
-function getAverageWeight(exercise: WorkoutExercise) {
-  const values = exercise.sets
-    .filter((set) => set.actualWeight.trim() !== "")
-    .map((set) => Number(set.actualWeight))
-    .filter(Number.isFinite);
+function getGroupStatus(items: MuscleCoverage[]): MuscleStatus {
+  if (items.length === 0) return "unknown";
 
-  if (values.length === 0) return null;
+  if (items.every((item) => item.status === "unknown")) {
+    return "unknown";
+  }
 
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
+  if (items.some((item) => item.status === "good")) {
+    return "good";
+  }
+
+  if (items.some((item) => item.status === "partial")) {
+    return "partial";
+  }
+
+  if (items.some((item) => item.status === "unknown")) {
+    return "unknown";
+  }
+
+  return "none";
 }
 
 function LineChart({
-  values,
-  labels,
-  unit,
-  title,
+  points,
+  valueKey,
+  label,
 }: {
-  values: number[];
-  labels: string[];
-  unit: string;
-  title: string;
+  points: ChartPoint[];
+  valueKey: "reps" | "weight";
+  label: string;
 }) {
-  const width = 320;
-  const height = 155;
-  const left = 30;
-  const right = 12;
-  const top = 18;
-  const bottom = 25;
+  const values = points
+    .map((point) => point[valueKey])
+    .filter((value): value is number => value !== null);
 
-  const minValue = Math.min(...values);
-  const maxValue = Math.max(...values);
-  const padding =
-    maxValue === minValue
-      ? Math.max(Math.abs(maxValue) * 0.15, 1)
-      : (maxValue - minValue) * 0.15;
+  if (values.length < 2) {
+    return (
+      <div className="flex h-40 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/60 text-sm text-slate-500">
+        Noch nicht genügend Trainingsdaten für einen Verlauf.
+      </div>
+    );
+  }
 
-  const low = minValue - padding;
-  const high = maxValue + padding;
+  const width = 600;
+  const height = 190;
+  const padding = 28;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const range = max - min || 1;
 
-  const points = values.map((value, index) => {
+  const plotted = points
+    .map((point, index) => ({
+      index,
+      value: point[valueKey],
+    }))
+    .filter(
+      (point): point is { index: number; value: number } =>
+        point.value !== null
+    );
+
+  const coordinates = plotted.map((point) => {
     const x =
-      values.length === 1
-        ? width / 2
-        : left +
-          (index / (values.length - 1)) * (width - left - right);
+      padding +
+      (point.index / Math.max(points.length - 1, 1)) *
+        (width - padding * 2);
 
     const y =
-      top +
-      ((high - value) / (high - low)) * (height - top - bottom);
+      height -
+      padding -
+      ((point.value - min) / range) * (height - padding * 2);
 
-    return { x, y, value };
+    return `${x},${y}`;
   });
 
-  const pointString = points
-    .map((point) => `${point.x},${point.y}`)
-    .join(" ");
-
   return (
-    <div className="rounded-xl bg-[#090D12] p-3">
-      <div className="mb-2 text-sm font-semibold">{title}</div>
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <p className="text-sm font-medium text-slate-200">{label}</p>
+        <p className="text-xs text-slate-500">
+          {min === max ? min : `${min} – ${max}`}
+        </p>
+      </div>
 
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="w-full overflow-visible"
+        className="h-auto w-full"
         role="img"
-        aria-label={`${title}: ${values.join(", ")}`}
+        aria-label={`${label} im zeitlichen Verlauf`}
       >
-        {[0, 1, 2].map((line) => {
-          const y = top + (line / 2) * (height - top - bottom);
+        {[0, 1, 2, 3].map((line) => {
+          const y =
+            padding +
+            (line / 3) * (height - padding * 2);
+
           return (
             <line
               key={line}
-              x1={left}
-              x2={width - right}
+              x1={padding}
+              x2={width - padding}
               y1={y}
               y2={y}
-              stroke="#263441"
-              strokeWidth="1"
-              strokeDasharray="4 4"
+              stroke="#263442"
+              strokeDasharray="4 5"
             />
           );
         })}
 
-        {values.length > 1 && (
+        {coordinates.length > 1 && (
           <polyline
-            points={pointString}
+            points={coordinates.join(" ")}
             fill="none"
             stroke="#38D9D0"
             strokeWidth="3"
@@ -441,1139 +381,874 @@ function LineChart({
           />
         )}
 
-        {points.map((point, index) => (
-          <g key={index}>
+        {plotted.map((point, index) => {
+          const [x, y] = coordinates[index].split(",");
+
+          return (
             <circle
-              cx={point.x}
-              cy={point.y}
-              r="4"
+              key={`${point.index}-${point.value}`}
+              cx={x}
+              cy={y}
+              r="4.5"
               fill="#38D9D0"
               stroke="#090D12"
               strokeWidth="2"
             />
-            <text
-              x={point.x}
-              y={point.y - 10}
-              textAnchor="middle"
-              fill="#EDF5F7"
-              fontSize="10"
-            >
-              {Number(point.value.toFixed(1))}
-            </text>
-            <text
-              x={point.x}
-              y={height - 5}
-              textAnchor="middle"
-              fill="#8B9AA7"
-              fontSize="9"
-            >
-              {labels[index]}
-            </text>
-          </g>
-        ))}
+          );
+        })}
       </svg>
 
-      <div className="text-right text-xs text-[#8B9AA7]">{unit}</div>
+      <div className="mt-1 flex justify-between text-xs text-slate-500">
+        <span>{formatDate(points[0].date)}</span>
+        <span>{formatDate(points[points.length - 1].date)}</span>
+      </div>
     </div>
   );
 }
 
-function statusColor(status: Coverage["status"]) {
-  if (status === "good") return "#22C55E";
-  if (status === "partial") return "#EAB308";
-  if (status === "none") return "#EF4444";
-  return "#64748B";
-}
-
-function statusText(status: Coverage["status"]) {
-  if (status === "good") return "Gut abgedeckt";
-  if (status === "partial") return "Teilweise abgedeckt";
-  if (status === "none") return "Kaum / nicht abgedeckt";
-  return "Keine ausreichenden Daten";
-}
-
 function MuscleFigure({
   coverage,
-  side,
 }: {
-  coverage: Record<MuscleId, Coverage>;
-  side: "front" | "back";
+  coverage: MuscleCoverage[];
 }) {
-  const groups = MUSCLES.filter((muscle) => muscle.side === side);
+  const groups = [
+    "Brust",
+    "Schulter",
+    "Trizeps",
+    "Bizeps",
+    "Unterarme",
+    "Rücken",
+    "Unterer Rücken",
+    "Bauch",
+    "Gesäß",
+    "Adduktoren",
+    "Quadrizeps",
+    "Beinbeuger",
+    "Waden",
+  ];
 
-  const positions: Record<
-    MuscleId,
-    { x: number; y: number; rx: number; ry: number }
-  > = {
-    chest: { x: 90, y: 76, rx: 25, ry: 13 },
-    shoulders: { x: 55, y: 60, rx: 13, ry: 13 },
-    triceps: { x: 125, y: 89, rx: 10, ry: 19 },
-    biceps: { x: 55, y: 89, rx: 10, ry: 19 },
-    forearms: { x: 43, y: 128, rx: 8, ry: 23 },
-    abs: { x: 90, y: 119, rx: 19, ry: 28 },
-    back: { x: 90, y: 88, rx: 28, ry: 23 },
-    lowerBack: { x: 90, y: 132, rx: 19, ry: 12 },
-    glutes: { x: 90, y: 170, rx: 26, ry: 16 },
-    quads: { x: 76, y: 213, rx: 12, ry: 31 },
-    hamstrings: { x: 76, y: 213, rx: 12, ry: 31 },
-    calves: { x: 76, y: 275, rx: 9, ry: 24 },
-  };
+  const groupStatuses = groups.map((group) => {
+    const items = MUSCLES.filter((muscle) => muscle.group === group).map(
+      (muscle) => coverage.find((item) => item.id === muscle.id)!
+    );
+
+    return {
+      group,
+      status: getGroupStatus(items),
+    };
+  });
+
+  const get = (group: string) =>
+    statusColor(
+      groupStatuses.find((item) => item.group === group)?.status ?? "unknown"
+    ).dot;
+
+  const region = (
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    group: string,
+    rx = 8
+  ) => (
+    <rect
+      x={x}
+      y={y}
+      width={width}
+      height={height}
+      rx={rx}
+      fill={get(group)}
+      opacity="0.9"
+    />
+  );
 
   return (
-    <svg viewBox="0 0 180 325" className="mx-auto h-[280px] w-full">
-      <g fill="#263441" stroke="#526273" strokeWidth="1.5">
-        <circle cx="90" cy="24" r="17" />
-        <path d="M75 43 Q90 38 105 43 L119 55 L113 145 Q105 157 90 157 Q75 157 67 145 L61 55 Z" />
-        <path d="M65 53 L48 61 L30 128 L39 132 L61 82 L69 76 Z" />
-        <path d="M115 53 L132 61 L150 128 L141 132 L119 82 L111 76 Z" />
-        <path d="M70 147 L64 189 L61 247 L72 247 L84 187 L90 157 Z" />
-        <path d="M110 147 L116 189 L119 247 L108 247 L96 187 L90 157 Z" />
-        <path d="M64 246 L61 298 L74 298 L83 247 Z" />
-        <path d="M116 246 L119 298 L106 298 L97 247 Z" />
-      </g>
+    <div className="grid grid-cols-2 gap-3">
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <p className="mb-2 text-center text-xs font-semibold uppercase tracking-wider text-slate-400">
+          Vorderseite
+        </p>
 
-      {groups.map((muscle) => {
-        const p = positions[muscle.id];
-        const color = statusColor(coverage[muscle.id].status);
-
-        if (muscle.id === "shoulders") {
-          return (
-            <g key={muscle.id}>
-              <ellipse cx="57" cy="60" rx="13" ry="12" fill={color} opacity=".9" />
-              <ellipse cx="123" cy="60" rx="13" ry="12" fill={color} opacity=".9" />
-            </g>
-          );
-        }
-
-        if (muscle.id === "biceps" || muscle.id === "triceps") {
-          const x = muscle.id === "biceps" ? 55 : 125;
-          return (
-            <g key={muscle.id}>
-              <ellipse cx={x} cy="91" rx="9" ry="18" fill={color} opacity=".9" />
-              <ellipse cx={180 - x} cy="91" rx="9" ry="18" fill={color} opacity=".9" />
-            </g>
-          );
-        }
-
-        if (muscle.id === "forearms") {
-          return (
-            <g key={muscle.id}>
-              <ellipse cx="43" cy="127" rx="7" ry="22" fill={color} opacity=".9" />
-              <ellipse cx="137" cy="127" rx="7" ry="22" fill={color} opacity=".9" />
-            </g>
-          );
-        }
-
-        if (muscle.id === "quads" || muscle.id === "hamstrings") {
-          return (
-            <g key={muscle.id}>
-              <ellipse cx="77" cy="211" rx="11" ry="29" fill={color} opacity=".9" />
-              <ellipse cx="103" cy="211" rx="11" ry="29" fill={color} opacity=".9" />
-            </g>
-          );
-        }
-
-        if (muscle.id === "calves") {
-          return (
-            <g key={muscle.id}>
-              <ellipse cx="72" cy="273" rx="8" ry="22" fill={color} opacity=".9" />
-              <ellipse cx="108" cy="273" rx="8" ry="22" fill={color} opacity=".9" />
-            </g>
-          );
-        }
-
-        return (
-          <ellipse
-            key={muscle.id}
-            cx={p.x}
-            cy={p.y}
-            rx={p.rx}
-            ry={p.ry}
-            fill={color}
-            opacity=".9"
+        <svg viewBox="0 0 160 330" className="mx-auto h-64 w-full">
+          <circle cx="80" cy="24" r="17" fill="#64748b" />
+          <path
+            d="M58 48 Q80 39 102 48 L112 125 L101 153 L59 153 L48 125 Z"
+            fill="#475569"
           />
-        );
-      })}
-    </svg>
+          {region(52, 57, 25, 28, "Brust")}
+          {region(83, 57, 25, 28, "Brust")}
+          {region(43, 48, 16, 24, "Schulter")}
+          {region(101, 48, 16, 24, "Schulter")}
+          {region(47, 76, 12, 38, "Bizeps")}
+          {region(101, 76, 12, 38, "Bizeps")}
+          {region(41, 113, 12, 45, "Unterarme")}
+          {region(107, 113, 12, 45, "Unterarme")}
+          {region(62, 91, 36, 48, "Bauch")}
+          <path
+            d="M59 150 L101 150 L108 226 L87 226 L80 181 L73 226 L52 226 Z"
+            fill="#475569"
+          />
+          {region(54, 158, 22, 57, "Quadrizeps")}
+          {region(84, 158, 22, 57, "Quadrizeps")}
+          {region(70, 220, 17, 58, "Waden")}
+          {region(91, 220, 17, 58, "Waden")}
+          <path
+            d="M48 51 L37 111 L43 158 L52 158 L54 111 L60 65 Z"
+            fill="#475569"
+          />
+          <path
+            d="M112 51 L123 111 L117 158 L108 158 L106 111 L100 65 Z"
+            fill="#475569"
+          />
+          {region(37, 55, 13, 30, "Schulter")}
+          {region(110, 55, 13, 30, "Schulter")}
+          {region(35, 115, 12, 38, "Unterarme")}
+          {region(113, 115, 12, 38, "Unterarme")}
+          <path
+            d="M52 278 L69 278 L66 319 L49 319 Z M91 278 L108 278 L111 319 L94 319 Z"
+            fill="#475569"
+          />
+          {region(49, 286, 17, 25, "Waden")}
+          {region(94, 286, 17, 25, "Waden")}
+          <rect x="73" y="146" width="14" height="9" rx="3" fill={get("Adduktoren")} />
+        </svg>
+      </div>
+
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+        <p className="mb-2 text-center text-xs font-semibold uppercase tracking-wider text-slate-400">
+          Rückseite
+        </p>
+
+        <svg viewBox="0 0 160 330" className="mx-auto h-64 w-full">
+          <circle cx="80" cy="24" r="17" fill="#64748b" />
+          <path
+            d="M58 48 Q80 39 102 48 L112 125 L101 153 L59 153 L48 125 Z"
+            fill="#475569"
+          />
+          {region(43, 48, 16, 24, "Schulter")}
+          {region(101, 48, 16, 24, "Schulter")}
+          {region(48, 76, 12, 38, "Trizeps")}
+          {region(100, 76, 12, 38, "Trizeps")}
+          {region(41, 113, 12, 45, "Unterarme")}
+          {region(107, 113, 12, 45, "Unterarme")}
+          {region(58, 55, 44, 43, "Rücken")}
+          {region(63, 96, 34, 39, "Unterer Rücken")}
+          {region(57, 139, 46, 22, "Gesäß")}
+          <path
+            d="M59 150 L101 150 L108 226 L87 226 L80 181 L73 226 L52 226 Z"
+            fill="#475569"
+          />
+          {region(54, 158, 22, 57, "Beinbeuger")}
+          {region(84, 158, 22, 57, "Beinbeuger")}
+          {region(70, 220, 17, 58, "Waden")}
+          {region(91, 220, 17, 58, "Waden")}
+          <path
+            d="M48 51 L37 111 L43 158 L52 158 L54 111 L60 65 Z"
+            fill="#475569"
+          />
+          <path
+            d="M112 51 L123 111 L117 158 L108 158 L106 111 L100 65 Z"
+            fill="#475569"
+          />
+          {region(35, 115, 12, 38, "Unterarme")}
+          {region(113, 115, 12, 38, "Unterarme")}
+          <path
+            d="M52 278 L69 278 L66 319 L49 319 Z M91 278 L108 278 L111 319 L94 319 Z"
+            fill="#475569"
+          />
+          {region(49, 286, 17, 25, "Waden")}
+          {region(94, 286, 17, 25, "Waden")}
+        </svg>
+      </div>
+    </div>
   );
 }
 
-function createEmptyCoverage(): Record<MuscleId, Coverage> {
-  return Object.fromEntries(
-    MUSCLES.map((muscle) => [
-      muscle.id,
-      {
-        direct: 0,
-        indirect: 0,
-        score: 0,
-        status: "unknown",
-      },
-    ])
-  ) as Record<MuscleId, Coverage>;
-}
+function getExercisePoints(
+  exerciseName: string,
+  logs: WorkoutLog[]
+): ChartPoint[] {
+  const result: ChartPoint[] = [];
 
-function calculateCoverage(
-  days: TrainingDay[],
-  mappings: MappingStore
-): Record<MuscleId, Coverage> {
-  const result = createEmptyCoverage();
-  const allExercises = days.flatMap((day) => day.exercises);
-
-  if (allExercises.length === 0) return result;
-
-  const hasUnmapped = allExercises.some(
-    (exercise) =>
-      !mappings[exercise.id] &&
-      !getAutomaticMapping(exercise.name)
+  const sortedLogs = [...logs].sort((a, b) =>
+    a.date.localeCompare(b.date)
   );
 
-  allExercises.forEach((exercise) => {
-    const mapping =
-      mappings[exercise.id] || getAutomaticMapping(exercise.name);
+  for (const log of sortedLogs) {
+    const matchingExercise = (log.exercises ?? []).find(
+      (exercise) =>
+        exercise.name.trim().toLowerCase() ===
+        exerciseName.trim().toLowerCase()
+    );
 
-    if (!mapping) return;
+    if (!matchingExercise) continue;
 
-    const sets = Math.max(0, Number(exercise.sets) || 0);
+    const completedSets = (matchingExercise.sets ?? []).filter(
+      (set) => set.completed !== false
+    );
 
-    mapping.primary.forEach((muscle) => {
-      result[muscle].direct += sets;
+    const reps = completedSets
+      .map((set) => toNumber(set.actualReps))
+      .filter((value): value is number => value !== null);
+
+    const weights = completedSets
+      .map((set) => toNumber(set.actualWeight ?? set.weight))
+      .filter((value): value is number => value !== null);
+
+    if (reps.length === 0 && weights.length === 0) continue;
+
+    result.push({
+      date: log.date,
+      reps:
+        reps.length > 0
+          ? reps.reduce((sum, value) => sum + value, 0) / reps.length
+          : 0,
+      weight:
+        weights.length > 0
+          ? weights.reduce((sum, value) => sum + value, 0) /
+            weights.length
+          : null,
     });
+  }
 
-    mapping.secondary.forEach((muscle) => {
-      result[muscle].indirect += sets;
-    });
-  });
-
-  MUSCLES.forEach((muscle) => {
-    const item = result[muscle.id];
-    item.score = item.direct + item.indirect * 0.5;
-
-    if (item.direct === 0 && item.indirect === 0) {
-      item.status = hasUnmapped ? "unknown" : "none";
-    } else if (item.direct >= 4) {
-      item.status = "good";
-    } else {
-      item.status = "partial";
-    }
-  });
-
-  return result;
-}
-
-function getAutomaticOrSavedMapping(
-  exercise: TrainingExercise,
-  mappings: MappingStore
-) {
-  return mappings[exercise.id] || getAutomaticMapping(exercise.name);
+  return result.slice(-10);
 }
 
 export default function AnalysisPage() {
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
-  const [days, setDays] = useState<TrainingDay[]>([]);
-  const [mappings, setMappings] = useState<MappingStore>({});
-  const [selectedId, setSelectedId] = useState("");
+  const [plan, setPlan] = useState<TrainingDay[]>([]);
+  const [openGroups, setOpenGroups] = useState<string[]>([]);
+  const [selectedExercise, setSelectedExercise] = useState("");
   const [loaded, setLoaded] = useState(false);
-  const [showMapping, setShowMapping] = useState(false);
-  const [showResearch, setShowResearch] = useState(false);
-  const [editingMapping, setEditingMapping] = useState<string | null>(null);
-  const [mappingDraft, setMappingDraft] = useState<MuscleMapping>({
-    primary: [],
-    secondary: [],
-  });
-  const [mappingSaved, setMappingSaved] = useState(false);
 
   useEffect(() => {
-    try {
-      const savedLogs = localStorage.getItem(LOG_KEY);
-      const savedPlan = localStorage.getItem(PLAN_KEY);
-      const savedMappings = localStorage.getItem(MAPPING_KEY);
-
-      if (savedLogs) {
-        const parsed = JSON.parse(savedLogs);
-        if (Array.isArray(parsed)) setLogs(parsed);
-      }
-
-      if (savedPlan) {
-        const parsed = JSON.parse(savedPlan);
-        if (Array.isArray(parsed)) setDays(parsed);
-      }
-
-      if (savedMappings) {
-        const parsed = JSON.parse(savedMappings);
-        if (parsed && typeof parsed === "object") {
-          setMappings(parsed);
-        }
-      }
-    } catch {
-      console.error("Analysedaten konnten nicht geladen werden.");
-    }
-
+    setLogs(readStorage<WorkoutLog[]>(LOG_KEY, []));
+    setPlan(readStorage<TrainingDay[]>(PLAN_KEY, []));
     setLoaded(true);
   }, []);
 
-  const sessions: Session[] = useMemo(
+  const coverageData = useMemo(
+    () => calculateCoverage(plan),
+    [plan]
+  );
+
+  const coverage = coverageData.muscles;
+
+  const groupedMuscles = useMemo(() => {
+    const groups: Record<string, MuscleCoverage[]> = {};
+
+    for (const muscle of MUSCLES) {
+      const item = coverage.find((entry) => entry.id === muscle.id);
+      if (!item) continue;
+
+      if (!groups[muscle.group]) groups[muscle.group] = [];
+      groups[muscle.group].push(item);
+    }
+
+    return groups;
+  }, [coverage]);
+
+  const exerciseNames = useMemo(() => {
+    const names = new Set<string>();
+
+    for (const log of logs) {
+      for (const exercise of log.exercises ?? []) {
+        names.add(exercise.name);
+      }
+    }
+
+    return Array.from(names);
+  }, [logs]);
+
+  useEffect(() => {
+    if (!selectedExercise && exerciseNames.length > 0) {
+      setSelectedExercise(exerciseNames[0]);
+    }
+  }, [exerciseNames, selectedExercise]);
+
+  const chartPoints = useMemo(
+    () => getExercisePoints(selectedExercise, logs),
+    [selectedExercise, logs]
+  );
+
+  const unknownExercises = coverageData.exerciseResults.filter(
+    (exercise) => !exercise.mapped
+  );
+
+  const totalPlannedSets = coverageData.exerciseResults.reduce(
+    (sum, exercise) => sum + exercise.sets,
+    0
+  );
+
+  const mappedExercises = coverageData.exerciseResults.filter(
+    (exercise) => exercise.mapped
+  );
+
+  const lastSevenDays = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const start = new Date(today);
+    start.setDate(start.getDate() - 6);
+
+    const uniqueDates = new Set(
+      logs
+        .map((log) => log.date)
+        .filter((date) => {
+          const parsed = new Date(`${date}T12:00:00`);
+          return parsed >= start && parsed <= today;
+        })
+    );
+
+    return uniqueDates.size;
+  }, [logs]);
+
+  const latestLog = useMemo(
     () =>
-      logs.flatMap((log) =>
-        log.exercises.map((exercise) => ({
-          logId: log.id,
-          date: log.date,
-          dayName: log.dayName,
-          exercise,
-        }))
-      ),
+      [...logs].sort((a, b) => b.date.localeCompare(a.date))[0] ?? null,
     [logs]
   );
 
-  const exerciseOptions = useMemo(() => {
-    const map = new Map<string, string>();
-
-    sessions.forEach((session) => {
-      const id = session.exercise.exerciseId || session.exercise.name;
-      if (!map.has(id)) map.set(id, session.exercise.name);
-    });
-
-    return Array.from(map.entries());
-  }, [sessions]);
-
-  useEffect(() => {
-    if (
-      exerciseOptions.length > 0 &&
-      !exerciseOptions.some(([id]) => id === selectedId)
-    ) {
-      setSelectedId(exerciseOptions[0][0]);
-    }
-  }, [exerciseOptions, selectedId]);
-
-  const history = sessions
-    .filter(
-      (session) =>
-        (session.exercise.exerciseId || session.exercise.name) === selectedId
-    )
-    .sort((a, b) => a.date.localeCompare(b.date));
-
-  const latest = history[history.length - 1];
-  const previous = history[history.length - 2];
-
-  const latestAnalysis = latest ? getAnalysis(latest.exercise) : null;
-  const previousAnalysis = previous
-    ? getAnalysis(previous.exercise)
-    : null;
-
-  const completedCount = sessions.filter((session) =>
-    getAnalysis(session.exercise).allReached
-  ).length;
-
-  const repValues = history.map(
-    (session) => getAnalysis(session.exercise).actualTotal
-  );
-
-  const weightValues = history
-    .map((session) => getAverageWeight(session.exercise))
-    .filter((value): value is number => value !== null);
-
-  const weightLabels = history
-    .filter((session) => getAverageWeight(session.exercise) !== null)
-    .map((session) => formatDate(session.date).slice(0, 5));
-
-  const coverage = useMemo(
-    () => calculateCoverage(days, mappings),
-    [days, mappings]
-  );
-
-  const allPlanExercises = days.flatMap((day) =>
-    day.exercises.map((exercise) => ({
-      ...exercise,
-      dayName: day.name,
-    }))
-  );
-
-  const unmappedExercises = allPlanExercises.filter(
-    (exercise) =>
-      !mappings[exercise.id] &&
-      !getAutomaticMapping(exercise.name)
-  );
-
-  const mappedCount = allPlanExercises.length - unmappedExercises.length;
-
-  const weeklyFrequency = useMemo(() => {
-    const dates = new Set(logs.map((log) => log.date));
-    return dates.size;
-  }, [logs]);
-
-  const lowCoverage = MUSCLES.filter(
-    (muscle) =>
-      coverage[muscle.id].status === "none" ||
-      coverage[muscle.id].status === "unknown"
-  );
-
-  const partialCoverage = MUSCLES.filter(
-    (muscle) => coverage[muscle.id].status === "partial"
-  );
-
-  function openMapping(exercise: TrainingExercise) {
-    const current =
-      getAutomaticOrSavedMapping(exercise, mappings) || {
-        primary: [],
-        secondary: [],
-      };
-
-    setMappingDraft({
-      primary: [...current.primary],
-      secondary: [...current.secondary],
-    });
-
-    setEditingMapping(exercise.id);
-  }
-
-  function toggleMuscle(type: "primary" | "secondary", muscle: MuscleId) {
-    setMappingDraft((old) => {
-      const current = old[type];
-      const next = current.includes(muscle)
-        ? current.filter((item) => item !== muscle)
-        : [...current, muscle];
-
-      if (type === "primary") {
-        return {
-          primary: next,
-          secondary: old.secondary.filter((item) => !next.includes(item)),
-        };
-      }
-
-      return {
-        primary: old.primary.filter((item) => !next.includes(item)),
-        secondary: next,
-      };
-    });
-  }
-
-  function saveMapping(exerciseId: string) {
-    if (mappingDraft.primary.length === 0) {
-      alert("Bitte wähle mindestens eine Hauptmuskelgruppe aus.");
-      return;
-    }
-
-    const next = {
-      ...mappings,
-      [exerciseId]: mappingDraft,
-    };
-
-    setMappings(next);
-
-    try {
-      localStorage.setItem(MAPPING_KEY, JSON.stringify(next));
-      setMappingSaved(true);
-      window.setTimeout(() => setMappingSaved(false), 2000);
-    } catch {
-      alert("Die Zuordnung konnte nicht gespeichert werden.");
-    }
-
-    setEditingMapping(null);
+  function toggleGroup(group: string) {
+    setOpenGroups((current) =>
+      current.includes(group)
+        ? current.filter((item) => item !== group)
+        : [...current, group]
+    );
   }
 
   if (!loaded) {
     return (
-      <main className="min-h-screen bg-[#090D12] p-6 text-white">
-        Laden...
+      <main className="min-h-screen bg-[#090D12] p-5 text-[#EDF5F7]">
+        Analyse wird geladen …
       </main>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[#090D12] px-4 py-6 text-[#EDF5F7]">
-      <div className="mx-auto max-w-4xl space-y-8">
+    <main className="min-h-screen bg-[#090D12] px-4 py-6 text-[#EDF5F7] sm:px-6">
+      <div className="mx-auto max-w-5xl">
         <Link
-          href="/training/workout"
-          className="inline-flex items-center gap-2 text-sm text-[#8B9AA7] hover:text-white"
+          href="/training"
+          className="mb-5 inline-flex items-center gap-2 text-sm text-slate-400 transition hover:text-[#38D9D0]"
         >
           <ArrowLeft size={17} />
           Zurück zum Training
         </Link>
 
-        <header>
-          <div className="mb-2 flex items-center gap-2 text-[#38D9D0]">
-            <ChartLine size={22} />
-            <span className="text-sm font-semibold tracking-widest">
-              APEX ANALYSE
-            </span>
-          </div>
-          <h1 className="text-3xl font-bold">Leistungsentwicklung</h1>
-          <p className="mt-2 text-sm text-[#8B9AA7]">
-            Trainingsverlauf, Muskelabdeckung und datenbasierte Hinweise zu
-            deiner Trainingsstruktur.
+        <div className="mb-7">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-[0.2em] text-[#38D9D0]">
+            APEX COACH
           </p>
-        </header>
+          <h1 className="text-3xl font-bold tracking-tight">
+            Trainingsanalyse
+          </h1>
+          <p className="mt-2 text-sm text-slate-400">
+            Trainingsabdeckung, Entwicklung und mögliche Ansatzpunkte für
+            deinen Trainingsplan.
+          </p>
+        </div>
 
-        {days.length > 0 && (
-          <>
-            <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111923] p-4">
-              <div>
-                <div className="flex items-center gap-2 text-[#38D9D0]">
-                  <Activity size={20} />
-                  <h2 className="text-xl font-semibold">
-                    Muskelgruppen-Analyse
-                  </h2>
-                </div>
-                <p className="mt-2 text-sm text-[#8B9AA7]">
-                  Diese Übersicht zeigt, welche Muskelgruppen durch deinen
-                  aktuellen Trainingsplan direkt oder unterstützend
-                  beansprucht werden.
-                </p>
-              </div>
+        <section className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-2xl border border-slate-800 bg-[#111923] p-4">
+            <Dumbbell className="mb-3 text-[#38D9D0]" size={20} />
+            <p className="text-2xl font-bold">{plan.length}</p>
+            <p className="mt-1 text-xs text-slate-400">Trainingstage im Plan</p>
+          </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl bg-[#090D12] p-3">
-                  <p className="text-xs text-[#8B9AA7]">Vorderansicht</p>
-                  <MuscleFigure coverage={coverage} side="front" />
-                </div>
-                <div className="rounded-xl bg-[#090D12] p-3">
-                  <p className="text-xs text-[#8B9AA7]">Rückansicht</p>
-                  <MuscleFigure coverage={coverage} side="back" />
-                </div>
-              </div>
+          <div className="rounded-2xl border border-slate-800 bg-[#111923] p-4">
+            <Activity className="mb-3 text-[#38D9D0]" size={20} />
+            <p className="text-2xl font-bold">{totalPlannedSets}</p>
+            <p className="mt-1 text-xs text-slate-400">Geplante Arbeitssätze</p>
+          </div>
 
-              <div className="flex flex-wrap gap-3 text-xs">
-                {[
-                  ["#22C55E", "Gut abgedeckt"],
-                  ["#EAB308", "Teilweise"],
-                  ["#EF4444", "Kaum / nicht"],
-                  ["#64748B", "Unklar"],
-                ].map(([color, label]) => (
-                  <div key={label} className="flex items-center gap-2">
-                    <span
-                      className="h-3 w-3 rounded-full"
-                      style={{ backgroundColor: color }}
-                    />
-                    {label}
-                  </div>
-                ))}
-              </div>
+          <div className="rounded-2xl border border-slate-800 bg-[#111923] p-4">
+            <CalendarDays className="mb-3 text-[#38D9D0]" size={20} />
+            <p className="text-2xl font-bold">{lastSevenDays}</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Trainingstage in 7 Tagen
+            </p>
+          </div>
 
-              <div className="space-y-2">
-                {MUSCLES.map((muscle) => {
-                  const item = coverage[muscle.id];
-
-                  return (
-                    <div
-                      key={muscle.id}
-                      className="flex items-center justify-between gap-3 rounded-xl bg-[#090D12] px-3 py-2"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold">
-                          {muscle.name}
-                        </p>
-                        <p className="text-xs text-[#8B9AA7]">
-                          {item.direct} direkte · {item.indirect} indirekte
-                          Sätze pro Plan-Durchlauf
-                        </p>
-                      </div>
-                      <span
-                        className="whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-bold"
-                        style={{
-                          color: statusColor(item.status),
-                          backgroundColor: `${statusColor(item.status)}18`,
-                        }}
-                      >
-                        {statusText(item.status)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="rounded-xl border border-white/10 bg-[#090D12] p-3">
-                <div className="flex items-start gap-2">
-                  <Info size={17} className="mt-0.5 shrink-0 text-[#38D9D0]" />
-                  <p className="text-xs leading-5 text-[#8B9AA7]">
-                    Die Einordnung ist eine vereinfachte Plan-Auswertung.
-                    Direkte Sätze zählen vollständig, unterstützende Sätze
-                    werden mit dem Faktor 0,5 berücksichtigt. Die
-                    Farbschwellen sind eine technische Orientierung von APEX,
-                    keine wissenschaftlich festgelegten Grenzwerte. Sie
-                    sagen nichts über die tatsächliche Ausführungsqualität
-                    oder individuelle Belastbarkeit aus.
-                  </p>
-                </div>
-              </div>
-            </section>
-
-            <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111923] p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-xl font-semibold">
-                    Übungszuordnung
-                  </h2>
-                  <p className="mt-1 text-xs text-[#8B9AA7]">
-                    {mappedCount} von {allPlanExercises.length} Übungen
-                    zugeordnet
-                  </p>
-                </div>
-                <button
-                  onClick={() => setShowMapping((old) => !old)}
-                  className="rounded-lg border border-white/10 p-2 text-[#38D9D0]"
-                  aria-label="Übungszuordnung öffnen"
-                >
-                  {showMapping ? (
-                    <ChevronUp size={19} />
-                  ) : (
-                    <ChevronDown size={19} />
-                  )}
-                </button>
-              </div>
-
-              {showMapping && (
-                <div className="space-y-3">
-                  {allPlanExercises.map((exercise) => {
-                    const mapping = getAutomaticOrSavedMapping(
-                      exercise,
-                      mappings
-                    );
-
-                    return (
-                      <div
-                        key={exercise.id}
-                        className="rounded-xl bg-[#090D12] p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="font-semibold">{exercise.name}</p>
-                            <p className="text-xs text-[#8B9AA7]">
-                              {exercise.dayName} · {exercise.sets} Sätze
-                            </p>
-                          </div>
-                          <button
-                            onClick={() => openMapping(exercise)}
-                            className="rounded-lg border border-[#38D9D0]/40 px-3 py-2 text-xs font-semibold text-[#38D9D0]"
-                          >
-                            {mappings[exercise.id] ? "Bearbeiten" : mapping ? "Prüfen" : "Zuordnen"}
-                          </button>
-                        </div>
-
-                        {mapping ? (
-                          <div className="mt-2 space-y-1 text-xs text-[#8B9AA7]">
-                            <p>
-                              Hauptmuskeln:{" "}
-                              {mapping.primary.map((id) => MUSCLE_NAMES[id]).join(", ")}
-                            </p>
-                            <p>
-                              Unterstützung:{" "}
-                              {mapping.secondary.length > 0
-                                ? mapping.secondary.map((id) => MUSCLE_NAMES[id]).join(", ")
-                                : "Keine eingetragen"}
-                            </p>
-                          </div>
-                        ) : (
-                          <p className="mt-2 text-xs text-amber-400">
-                            Noch nicht zugeordnet – APEX nimmt keine automatische
-                            Vermutung vor.
-                          </p>
-                        )}
-
-                        {editingMapping === exercise.id && (
-                          <div className="mt-4 space-y-4 border-t border-white/10 pt-4">
-                            <div>
-                              <p className="mb-2 text-sm font-semibold text-[#38D9D0]">
-                                Hauptmuskelgruppen
-                              </p>
-                              <p className="mb-2 text-xs text-[#8B9AA7]">
-                                Diese Muskeln werden bei der Übung hauptsächlich
-                                beansprucht.
-                              </p>
-                              <div className="grid grid-cols-2 gap-2">
-                                {MUSCLES.map((muscle) => (
-                                  <label
-                                    key={muscle.id}
-                                    className="flex items-center gap-2 rounded-lg bg-[#111923] p-2 text-xs"
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={mappingDraft.primary.includes(muscle.id)}
-                                      onChange={() => toggleMuscle("primary", muscle.id)}
-                                      className="accent-[#38D9D0]"
-                                    />
-                                    {muscle.name}
-                                  </label>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div>
-                              <p className="mb-2 text-sm font-semibold text-[#38D9D0]">
-                                Unterstützende Muskelgruppen
-                              </p>
-                              <div className="grid grid-cols-2 gap-2">
-                                {MUSCLES.map((muscle) => (
-                                  <label
-                                    key={muscle.id}
-                                    className="flex items-center gap-2 rounded-lg bg-[#111923] p-2 text-xs"
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={mappingDraft.secondary.includes(muscle.id)}
-                                      onChange={() => toggleMuscle("secondary", muscle.id)}
-                                      className="accent-[#38D9D0]"
-                                    />
-                                    {muscle.name}
-                                  </label>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap gap-2">
-                              <button
-                                onClick={() => saveMapping(exercise.id)}
-                                className="inline-flex items-center gap-2 rounded-xl bg-[#38D9D0] px-4 py-2.5 text-sm font-bold text-[#090D12]"
-                              >
-                                <Save size={16} />
-                                Zuordnung speichern
-                              </button>
-                              <button
-                                onClick={() => setEditingMapping(null)}
-                                className="rounded-xl border border-white/10 px-4 py-2.5 text-sm text-[#8B9AA7]"
-                              >
-                                Abbrechen
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {mappingSaved && (
-                <p className="text-xs font-semibold text-[#38D9D0]">
-                  Zuordnung gespeichert.
-                </p>
-              )}
-            </section>
-
-            <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
-              <div className="flex items-center gap-2">
-                <Target size={20} className="text-[#38D9D0]" />
-                <h2 className="text-xl font-semibold">APEX Coach</h2>
-              </div>
-
-              <p className="text-xs text-[#8B9AA7]">
-                Automatische Hinweise aus deinem Plan und deinen
-                gespeicherten Trainingseinheiten. Vorschläge verändern
-                deinen Trainingsplan nicht.
-              </p>
-
-              {unmappedExercises.length > 0 && (
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-                  <p className="font-semibold text-amber-400">
-                    {unmappedExercises.length} Übung(en) brauchen eine Zuordnung
-                  </p>
-                  <p className="mt-1 text-xs leading-5 text-[#8B9AA7]">
-                    Ohne diese Angaben ist die Muskelgruppen-Auswertung
-                    unvollständig. Öffne die Übungszuordnung und lege die
-                    Haupt- und unterstützenden Muskeln fest.
-                  </p>
-                  <button
-                    onClick={() => setShowMapping(true)}
-                    className="mt-2 text-xs font-bold text-amber-400 underline"
-                  >
-                    Zuordnung öffnen
-                  </button>
-                </div>
-              )}
-
-              {lowCoverage.length > 0 && (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3">
-                  <p className="font-semibold text-red-400">
-                    Wenig oder keine erkennbare Abdeckung
-                  </p>
-                  <p className="mt-1 text-sm text-[#EDF5F7]">
-                    {lowCoverage
-                      .filter((muscle) => coverage[muscle.id].status === "none")
-                      .map((muscle) => muscle.name)
-                      .join(", ") || "Noch nicht sicher beurteilbar"}
-                  </p>
-                  <p className="mt-2 text-xs leading-5 text-[#8B9AA7]">
-                    Das ist ein Hinweis zur aktuellen Planstruktur und nicht
-                    automatisch ein Fehler. Ob eine Muskelgruppe ergänzt
-                    werden sollte, hängt unter anderem von deinen Zielen,
-                    anderen Sportarten und deiner Belastbarkeit ab.
-                  </p>
-                </div>
-              )}
-
-              {partialCoverage.length > 0 && (
-                <div className="rounded-xl border border-yellow-500/30 bg-yellow-500/10 p-3">
-                  <p className="font-semibold text-yellow-400">
-                    Teilweise Abdeckung
-                  </p>
-                  <p className="mt-1 text-sm">
-                    {partialCoverage.map((muscle) => muscle.name).join(", ")}
-                  </p>
-                  <p className="mt-1 text-xs leading-5 text-[#8B9AA7]">
-                    Diese Muskelgruppen erhalten direkte oder unterstützende
-                    Reize, erreichen aber nicht die interne APEX-Schwelle
-                    für eine grüne Markierung.
-                  </p>
-                </div>
-              )}
-
-              {allPlanExercises.length === 0 && (
-                <p className="text-sm text-[#8B9AA7]">
-                  Dein Trainingsplan enthält noch keine Übungen.
-                </p>
-              )}
-
-              <div className="rounded-xl bg-[#090D12] p-3">
-                <p className="text-sm font-semibold">Trainingshäufigkeit</p>
-                <p className="mt-1 text-2xl font-bold text-[#38D9D0]">
-                  {weeklyFrequency}
-                </p>
-                <p className="text-xs text-[#8B9AA7]">
-                  Unterschiedliche Trainingstage mit gespeicherten Einheiten
-                  insgesamt
-                </p>
-              </div>
-
-              <p className="text-xs leading-5 text-[#8B9AA7]">
-                APEX bewertet hier zunächst die eingetragenen Plan-Sätze.
-                Die Häufigkeit wird aus deinen gespeicherten Trainingstagen
-                abgeleitet. Eine echte Wochenverteilung und Erholungsanalyse
-                benötigt mehr zeitliche Daten.
-              </p>
-            </section>
-          </>
-        )}
-
-        <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
-          <button
-            onClick={() => setShowResearch((old) => !old)}
-            className="flex w-full items-center justify-between gap-3 text-left"
-          >
-            <div className="flex items-center gap-2">
-              <BookOpen size={20} className="text-[#38D9D0]" />
-              <h2 className="text-lg font-semibold">
-                Wissenschaftliche Grundlage
-              </h2>
-            </div>
-            {showResearch ? (
-              <ChevronUp size={18} />
-            ) : (
-              <ChevronDown size={18} />
-            )}
-          </button>
-
-          {showResearch && (
-            <div className="space-y-4 text-sm">
-              <div className="rounded-xl bg-[#090D12] p-3">
-                <p className="font-semibold">
-                  NSCA – Youth Resistance Training Position Statement
-                </p>
-                <p className="mt-1 text-xs leading-5 text-[#8B9AA7]">
-                  Die Leitlinie beschreibt, dass fachgerecht geplantes und
-                  beaufsichtigtes Krafttraining für Jugendliche sinnvoll
-                  gestaltet werden kann. Technik, altersgerechte Gestaltung
-                  und qualifizierte Betreuung sind dabei zentrale Punkte.
-                </p>
-                <a
-                  href="https://www.nsca.com/globalassets/about/position-statements/position_stand_youth_resistance_training---2009.pdf"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-block text-xs font-semibold text-[#38D9D0] underline"
-                >
-                  NSCA-Leitlinie öffnen
-                </a>
-              </div>
-
-              <div className="rounded-xl bg-[#090D12] p-3">
-                <p className="font-semibold">
-                  ACSM – Übersichtsarbeit 2026
-                </p>
-                <p className="mt-1 text-xs leading-5 text-[#8B9AA7]">
-                  Diese Übersichtsarbeit fasst 137 systematische Reviews mit
-                  mehr als 30.000 Teilnehmenden zusammen. Sie untersucht
-                  unter anderem Trainingsvolumen, Häufigkeit und Kraftentwicklung.
-                  Wichtig: Die untersuchten Personen waren gesunde Erwachsene
-                  ab 18 Jahren. Konkrete Mengenangaben daraus werden deshalb
-                  nicht als persönliche Vorgabe für jüngere Trainierende
-                  verwendet.
-                </p>
-                <a
-                  href="https://pubmed.ncbi.nlm.nih.gov/41843416/"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-block text-xs font-semibold text-[#38D9D0] underline"
-                >
-                  Studie bei PubMed öffnen
-                </a>
-              </div>
-
-              <div className="rounded-xl bg-[#090D12] p-3">
-                <p className="font-semibold">
-                  Umbrella Review – Journal of Sport and Health Science (2024)
-                </p>
-                <p className="mt-1 text-xs leading-5 text-[#8B9AA7]">
-                  Diese Übersichtsarbeit bündelt 44 systematische Reviews
-                  und Meta-Analysen zum Krafttraining bei Erwachsenen. Sie
-                  zeigt unter anderem, dass Trainingsvolumen und weitere
-                  Trainingsvariablen die Anpassungen beeinflussen können.
-                  Auch diese Ergebnisse sind nicht automatisch auf Jugendliche
-                  übertragbar.
-                </p>
-                <a
-                  href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10818109/"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-block text-xs font-semibold text-[#38D9D0] underline"
-                >
-                  Übersichtsarbeit öffnen
-                </a>
-              </div>
-
-              <p className="text-xs leading-5 text-[#8B9AA7]">
-                Die Studien dienen als Hintergrundwissen. Die aktuelle
-                Muskelkarte selbst ist eine regelbasierte Auswertung deiner
-                Eingaben und keine wissenschaftlich validierte Diagnose.
-                APEX behauptet nicht, dass eine bestimmte Satzanzahl für
-                jede Person optimal ist.
-              </p>
-            </div>
-          )}
+          <div className="rounded-2xl border border-slate-800 bg-[#111923] p-4">
+            <CheckCircle2 className="mb-3 text-[#38D9D0]" size={20} />
+            <p className="text-2xl font-bold">
+              {mappedExercises.length}/{coverageData.exerciseResults.length}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">Übungen zugeordnet</p>
+          </div>
         </section>
 
-        {exerciseOptions.length === 0 ? (
-          <div className="rounded-2xl border border-white/10 bg-[#111923] p-6 text-center">
-            <Dumbbell size={32} className="mx-auto mb-3 text-[#38D9D0]" />
-            <h2 className="font-semibold">Noch keine Trainingsdaten</h2>
-            <p className="mt-2 text-sm text-[#8B9AA7]">
-              Speichere zuerst eine Trainingseinheit, damit APEX deine
-              Leistungsentwicklung darstellen kann.
+        <section className="mb-6 rounded-2xl border border-slate-800 bg-[#111923] p-4 sm:p-5">
+          <div className="mb-4">
+            <h2 className="text-xl font-semibold">Muskelgruppenanalyse</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Welche Muskeln dein aktueller Trainingsplan berücksichtigt.
             </p>
-            <Link
-              href="/training/workout"
-              className="mt-4 inline-block rounded-xl bg-[#38D9D0] px-5 py-3 font-semibold text-[#090D12]"
-            >
-              Zum Training
-            </Link>
           </div>
-        ) : (
-          <>
-            <section className="grid grid-cols-2 gap-3">
-              <div className="rounded-2xl border border-white/10 bg-[#111923] p-4">
-                <div className="mb-2 flex items-center gap-2 text-sm text-[#8B9AA7]">
-                  <Dumbbell size={16} />
-                  Übungen
+
+          <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-300">
+            {(
+              [
+                ["good", "Im Plan berücksichtigt"],
+                ["partial", "Gering berücksichtigt"],
+                ["none", "Nicht berücksichtigt"],
+                ["unknown", "Daten unvollständig"],
+              ] as [MuscleStatus, string][]
+            ).map(([status, label]) => (
+              <span key={status} className="flex items-center gap-2">
+                <StatusDot status={status} />
+                {label}
+              </span>
+            ))}
+          </div>
+
+          <MuscleFigure coverage={coverage} />
+
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+            <div className="flex items-start gap-2">
+              <Info className="mt-0.5 shrink-0 text-[#38D9D0]" size={17} />
+              <p className="text-xs leading-relaxed text-slate-400">
+                Die Körpergrafik ist eine schematische Übersicht auf Ebene
+                größerer Muskelgruppen. Die genaue Bewertung einzelner
+                Muskelanteile findest du in der aufklappbaren Liste darunter.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-5 space-y-2">
+            {Object.entries(groupedMuscles).map(([group, items]) => {
+              const isOpen = openGroups.includes(group);
+              const groupStatus = getGroupStatus(items);
+
+              return (
+                <div
+                  key={group}
+                  className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950/40"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group)}
+                    className="flex w-full items-center justify-between gap-3 p-3 text-left"
+                  >
+                    <span className="flex min-w-0 items-center gap-3">
+                      <StatusDot status={groupStatus} />
+                      <span className="font-medium">{group}</span>
+                      <span className="text-xs text-slate-500">
+                        {items.length} Muskeln
+                      </span>
+                    </span>
+                    {isOpen ? (
+                      <ChevronUp size={18} className="text-slate-400" />
+                    ) : (
+                      <ChevronDown size={18} className="text-slate-400" />
+                    )}
+                  </button>
+
+                  {isOpen && (
+                    <div className="border-t border-slate-800 px-3 py-2">
+                      {items.map((item) => {
+                        const info = getMuscleInfo(item.id);
+                        const colors = statusColor(item.status);
+
+                        return (
+                          <div
+                            key={item.id}
+                            className="flex flex-col gap-2 border-b border-slate-800/70 py-3 last:border-0 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium">
+                                {info?.name ?? item.id}
+                              </p>
+                              <p className="mt-1 text-xs text-slate-500">
+                                Direkt: {item.direct} Sätze · Indirekt:{" "}
+                                {item.indirect} Sätze
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`rounded-lg border px-2 py-1 text-xs ${colors.bg} ${colors.border} ${colors.text}`}
+                              >
+                                {statusLabel(item.status)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                <div className="text-3xl font-bold">
-                  {exerciseOptions.length}
+              );
+            })}
+          </div>
+
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+            <p className="text-xs leading-relaxed text-slate-400">
+              <strong className="text-slate-300">Berechnung:</strong> Ein
+              direkter Satz wird vollständig gezählt, ein indirekter Satz
+              mit dem Faktor 0,5 berücksichtigt. Ab vier rechnerisch
+              gewichteten Sätzen wird ein Muskel hier als „im Plan
+              berücksichtigt“ angezeigt. Das ist eine interne
+              Orientierungshilfe und keine wissenschaftlich festgelegte
+              Mindestmenge oder Trainingsempfehlung.
+            </p>
+          </div>
+        </section>
+
+        <section className="mb-6 rounded-2xl border border-slate-800 bg-[#111923] p-4 sm:p-5">
+          <h2 className="text-xl font-semibold">Übungszuordnung</h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Die Analyse verwendet die zentrale Übungsdatenbank und deine
+            eigenen gespeicherten Zuordnungen.
+          </p>
+
+          {unknownExercises.length > 0 ? (
+            <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle
+                  className="mt-0.5 shrink-0 text-amber-400"
+                  size={18}
+                />
+                <div>
+                  <p className="font-medium text-amber-300">
+                    Einige Übungen sind noch nicht zugeordnet.
+                  </p>
+                  <p className="mt-1 text-sm text-slate-300">
+                    Für diese Übungen kann APEX nicht zuverlässig erkennen,
+                    welche Muskeln beansprucht werden.
+                  </p>
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-white/10 bg-[#111923] p-4">
-                <div className="mb-2 flex items-center gap-2 text-sm text-[#8B9AA7]">
-                  <Target size={16} />
-                  Ziele erreicht
-                </div>
-                <div className="text-3xl font-bold text-[#38D9D0]">
-                  {completedCount}
-                </div>
-                <div className="mt-1 text-xs text-[#8B9AA7]">
-                  Erfolgreiche Übungseinheiten
-                </div>
-              </div>
-            </section>
+              <ul className="mt-3 space-y-1 text-sm text-slate-300">
+                {unknownExercises.map((exercise, index) => (
+                  <li key={`${exercise.name}-${index}`}>
+                    • {exercise.name}
+                  </li>
+                ))}
+              </ul>
 
-            <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
-              <h2 className="text-lg font-semibold">Übung auswählen</h2>
-              <select
-                value={selectedId}
-                onChange={(event) => setSelectedId(event.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-[#090D12] p-3 text-white"
+              <Link
+                href="/training/plan"
+                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-400"
               >
-                {exerciseOptions.map(([id, name]) => (
-                  <option key={id} value={id}>
+                Übungen im Trainingsplan zuordnen
+              </Link>
+            </div>
+          ) : (
+            <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">
+              <CheckCircle2 size={18} />
+              Alle Übungen im aktuellen Plan sind zugeordnet.
+            </div>
+          )}
+
+          <div className="mt-4 space-y-2">
+            {coverageData.exerciseResults.map((exercise, index) => (
+              <div
+                key={`${exercise.name}-${index}`}
+                className="flex items-center justify-between gap-3 rounded-lg bg-slate-950/40 px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">
+                    {exercise.name}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {exercise.sets} geplante Sätze
+                  </p>
+                </div>
+
+                <span
+                  className={`shrink-0 text-xs ${
+                    exercise.mapped
+                      ? "text-emerald-400"
+                      : "text-amber-400"
+                  }`}
+                >
+                  {exercise.mapped ? "Zugeordnet" : "Offen"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="mb-6 rounded-2xl border border-slate-800 bg-[#111923] p-4 sm:p-5">
+          <h2 className="text-xl font-semibold">Coach-Einschätzung</h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Erste Hinweise aus der Struktur deines Trainingsplans.
+          </p>
+
+          <div className="mt-4 space-y-3">
+            {plan.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3 text-sm text-slate-400">
+                Noch kein Trainingsplan vorhanden. Erstelle zuerst deine
+                Trainingstage und Übungen.
+              </div>
+            ) : (
+              <>
+                {unknownExercises.length > 0 && (
+                  <div className="flex gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                    <CircleHelp
+                      className="mt-0.5 shrink-0 text-amber-400"
+                      size={19}
+                    />
+                    <div>
+                      <p className="font-medium text-amber-300">
+                        Analyse noch nicht vollständig
+                      </p>
+                      <p className="mt-1 text-sm text-slate-300">
+                        {unknownExercises.length} Übung(en) sind nicht
+                        zugeordnet. Die Muskelabdeckung kann deshalb
+                        unvollständig sein.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {coverage.filter((item) => item.status === "none").length >
+                  0 && (
+                  <div className="flex gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-3">
+                    <AlertTriangle
+                      className="mt-0.5 shrink-0 text-red-400"
+                      size={19}
+                    />
+                    <div>
+                      <p className="font-medium text-red-300">
+                        Einige Muskeln werden im Plan nicht direkt oder
+                        indirekt erfasst
+                      </p>
+                      <p className="mt-1 text-sm text-slate-300">
+                        Prüfe, ob diese Muskeln für deine Trainingsziele
+                        relevant sind. Nicht jede Muskelunterteilung muss
+                        zwingend eine eigene Übung erhalten.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {coverage.filter((item) => item.status === "partial").length >
+                  0 && (
+                  <div className="flex gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                    <Info
+                      className="mt-0.5 shrink-0 text-amber-400"
+                      size={19}
+                    />
+                    <div>
+                      <p className="font-medium text-amber-300">
+                        Einige Muskeln sind nur gering berücksichtigt
+                      </p>
+                      <p className="mt-1 text-sm text-slate-300">
+                        Schau dir die betroffenen Muskelgruppen an und
+                        vergleiche sie mit deinen Trainingszielen und
+                        deiner tatsächlichen Belastung.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {coverage.every(
+                  (item) =>
+                    item.status === "good" ||
+                    item.status === "unknown"
+                ) && (
+                  <div className="flex gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
+                    <CheckCircle2
+                      className="mt-0.5 shrink-0 text-emerald-400"
+                      size={19}
+                    />
+                    <div>
+                      <p className="font-medium text-emerald-300">
+                        Keine offensichtliche Lücke bei den erfassten
+                        Muskeln
+                      </p>
+                      <p className="mt-1 text-sm text-slate-300">
+                        Das bedeutet nicht automatisch, dass der Plan
+                        optimal ist. Trainingsziel, Ausführung, Erholung
+                        und tatsächliche Belastung müssen zusätzlich
+                        berücksichtigt werden.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+              <div className="flex items-start gap-2">
+                <Info className="mt-0.5 shrink-0 text-[#38D9D0]" size={17} />
+                <p className="text-xs leading-relaxed text-slate-400">
+                  Eine hohe geplante Satzanzahl ist allein kein Beleg für
+                  Übertraining. Dafür müssten unter anderem tatsächliche
+                  Belastung, Erholung, Leistungsentwicklung und
+                  längerfristige Beschwerden betrachtet werden. Diese
+                  Analyse stellt keine medizinische oder diagnostische
+                  Bewertung dar.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="mb-6 rounded-2xl border border-slate-800 bg-[#111923] p-4 sm:p-5">
+          <h2 className="text-xl font-semibold">Kraftentwicklung</h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Entwicklung deiner dokumentierten Wiederholungen und Gewichte.
+          </p>
+
+          {exerciseNames.length === 0 ? (
+            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">
+              Noch keine gespeicherten Trainingsdaten vorhanden.
+            </div>
+          ) : (
+            <>
+              <label className="mt-4 block text-xs font-medium text-slate-400">
+                Übung auswählen
+              </label>
+              <select
+                value={selectedExercise}
+                onChange={(event) => setSelectedExercise(event.target.value)}
+                className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-sm text-white outline-none focus:border-[#38D9D0]"
+              >
+                {exerciseNames.map((name) => (
+                  <option key={name} value={name}>
                     {name}
                   </option>
                 ))}
               </select>
-              <p className="text-xs text-[#8B9AA7]">
-                {history.length} gespeicherte Trainingseinheit(en) für diese
-                Übung.
-              </p>
-            </section>
 
-            {latest && latestAnalysis && (
-              <>
-                <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111923] p-4">
-                  <div>
-                    <h2 className="text-xl font-semibold">
-                      {latest.exercise.name}
-                    </h2>
-                    <div className="mt-1 flex items-center gap-2 text-xs text-[#8B9AA7]">
-                      <CalendarDays size={13} />
-                      Letztes Training: {formatDate(latest.date)}
-                    </div>
-                  </div>
+              {chartPoints.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">
+                  Für diese Übung liegen noch keine auswertbaren Sätze vor.
+                </div>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  <LineChart
+                    points={chartPoints}
+                    valueKey="reps"
+                    label="Durchschnittliche Wiederholungen pro Training"
+                  />
+                  <LineChart
+                    points={chartPoints}
+                    valueKey="weight"
+                    label="Durchschnittliches Gewicht pro Training"
+                  />
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="rounded-xl bg-[#090D12] p-3">
-                      <div className="text-xs text-[#8B9AA7]">
-                        Tatsächliche Wdh.
-                      </div>
-                      <div className="mt-1 text-2xl font-bold">
-                        {latestAnalysis.actualTotal}
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-[#090D12] p-3">
-                      <div className="text-xs text-[#8B9AA7]">
-                        Geplante Wdh.
-                      </div>
-                      <div className="mt-1 text-2xl font-bold">
-                        {latestAnalysis.targetTotal}
-                      </div>
-                    </div>
-                  </div>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+                    <p className="mb-2 text-sm font-medium">
+                      Letzte dokumentierte Einheiten
+                    </p>
 
-                  <div
-                    className={
-                      latestAnalysis.allReached
-                        ? "rounded-xl bg-[#38D9D0]/10 p-3 text-sm text-[#38D9D0]"
-                        : "rounded-xl bg-amber-500/10 p-3 text-sm text-amber-400"
-                    }
-                  >
-                    {latestAnalysis.allReached
-                      ? "Gesamtziel erreicht – alle Sätze haben ihr Wiederholungsziel geschafft."
-                      : "Gesamtziel noch nicht erreicht – mindestens ein Satz hat sein Ziel verfehlt oder es fehlen Angaben."}
-                  </div>
-
-                  {previous && previousAnalysis && (
-                    <div className="rounded-xl bg-[#090D12] p-3">
-                      <div className="text-xs text-[#8B9AA7]">
-                        Vergleich zur vorherigen Einheit
-                      </div>
-                      <div className="mt-2 flex items-center gap-2">
-                        {latestAnalysis.actualTotal >
-                        previousAnalysis.actualTotal ? (
-                          <TrendingUp
-                            size={19}
-                            className="text-[#38D9D0]"
-                          />
-                        ) : latestAnalysis.actualTotal <
-                          previousAnalysis.actualTotal ? (
-                          <TrendingDown
-                            size={19}
-                            className="text-amber-400"
-                          />
-                        ) : (
-                          <Minus size={19} className="text-[#8B9AA7]" />
-                        )}
-                        <span className="font-semibold">
-                          {latestAnalysis.actualTotal -
-                            previousAnalysis.actualTotal >
-                          0
-                            ? `+${latestAnalysis.actualTotal - previousAnalysis.actualTotal}`
-                            : latestAnalysis.actualTotal -
-                                previousAnalysis.actualTotal}{" "}
-                          Wiederholungen insgesamt
+                    {[...chartPoints].reverse().map((point, index) => (
+                      <div
+                        key={`${point.date}-${index}`}
+                        className="flex items-center justify-between gap-3 border-b border-slate-800/70 py-2 text-sm last:border-0"
+                      >
+                        <span className="text-slate-400">
+                          {formatDate(point.date)}
+                        </span>
+                        <span className="text-right">
+                          {point.reps > 0
+                            ? `${point.reps.toFixed(1)} Wdh.`
+                            : "–"}
+                          <span className="ml-2 text-slate-400">
+                            {formatWeight(point.weight)}
+                          </span>
                         </span>
                       </div>
-                    </div>
-                  )}
-                </section>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </section>
 
-                <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
-                  <h2 className="text-xl font-semibold">
-                    Verlauf der Wiederholungen
-                  </h2>
-                  {history.length > 1 ? (
-                    <LineChart
-                      values={repValues}
-                      labels={history.map((item) =>
-                        formatDate(item.date).slice(0, 5)
-                      )}
-                      unit="Wiederholungen insgesamt"
-                      title="Erreichte Wiederholungen"
-                    />
-                  ) : (
-                    <p className="text-sm text-[#8B9AA7]">
-                      Für einen Verlauf benötigst du mindestens zwei
-                      gespeicherte Einheiten dieser Übung.
-                    </p>
-                  )}
-                </section>
+        <section className="mb-6 rounded-2xl border border-slate-800 bg-[#111923] p-4 sm:p-5">
+          <h2 className="text-xl font-semibold">Wissenschaftliche Einordnung</h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Wissenschaftliche Erkenntnisse sollen später bei Empfehlungen
+            berücksichtigt werden. Sie sind nicht automatisch auf jede
+            Person und jede Trainingssituation übertragbar.
+          </p>
 
-                <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
-                  <h2 className="text-xl font-semibold">
-                    Verlauf der Gewichte
-                  </h2>
-                  {weightValues.length > 1 ? (
-                    <>
-                      <LineChart
-                        values={weightValues}
-                        labels={weightLabels}
-                        unit="Durchschnittliches Gewicht pro Satz (kg)"
-                        title="Durchschnitt der eingetragenen Satzgewichte"
-                      />
-                      <p className="text-xs text-[#8B9AA7]">
-                        Negative Werte stehen für Unterstützung. Ein höherer
-                        Wert bedeutet hier mehr zusätzliches Gewicht oder
-                        weniger Unterstützung. Die Durchschnittswerte sind
-                        nur ein Überblick, da sich die Satzgewichte innerhalb
-                        einer Einheit unterscheiden können.
-                      </p>
-                    </>
-                  ) : (
-                    <p className="text-sm text-[#8B9AA7]">
-                      Für einen Gewichtsverlauf benötigst du mindestens zwei
-                      Einheiten mit eingetragenen Gewichten.
-                    </p>
-                  )}
-                </section>
+          <div className="mt-4 space-y-3">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+              <p className="text-sm font-semibold text-slate-200">
+                ACSM – Resistance Training Guidelines (2026)
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                Eine aktuelle Übersichtsarbeit zur Wirksamkeit verschiedener
+                Krafttrainingsansätze. Die untersuchten Empfehlungen beziehen
+                sich auf Erwachsene ab 18 Jahren und dürfen nicht einfach
+                als konkrete Vorgaben auf Jugendliche übertragen werden.
+              </p>
+              <a
+                href="https://pubmed.ncbi.nlm.nih.gov/41843416/"
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-xs font-medium text-[#38D9D0] hover:underline"
+              >
+                Studie ansehen
+              </a>
+            </div>
 
-                <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111923] p-4">
-                  <h2 className="text-xl font-semibold">
-                    Einzelne Trainingseinheiten
-                  </h2>
+            <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+              <p className="text-sm font-semibold text-slate-200">
+                Umbrella Review (2024)
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                Fasst mehrere systematische Übersichtsarbeiten zum
+                Krafttraining zusammen. Auch hier ist bei der Übertragung
+                auf Jugendliche Vorsicht geboten.
+              </p>
+              <a
+                href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10818109/"
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-xs font-medium text-[#38D9D0] hover:underline"
+              >
+                Studie ansehen
+              </a>
+            </div>
 
-                  {[...history].reverse().map((session) => {
-                    const result = getAnalysis(session.exercise);
-                    const average = getAverageWeight(session.exercise);
+            <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+              <p className="text-sm font-semibold text-slate-200">
+                NSCA – Youth Resistance Training
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                Positionspapier zu Krafttraining bei Kindern und Jugendlichen.
+                Es betont unter anderem altersgerechte Betreuung,
+                Technikqualität und eine angemessene Trainingsgestaltung.
+              </p>
+              <a
+                href="https://www.nsca.com/contentassets/8e6e3b2b1f5a4d5a9f6b6f3a5e3b2f6d/youth_resistance_training_position_statement.pdf"
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-xs font-medium text-[#38D9D0] hover:underline"
+              >
+                Positionspapier ansehen
+              </a>
+            </div>
+          </div>
+        </section>
 
-                    return (
-                      <div
-                        key={session.logId}
-                        className="rounded-xl bg-[#090D12] p-3"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <div className="font-semibold">
-                              {formatDate(session.date)}
-                            </div>
-                            <div className="text-xs text-[#8B9AA7]">
-                              {session.dayName}
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <div className="font-semibold">
-                              {result.actualTotal} / {result.targetTotal}
-                            </div>
-                            <div className="text-xs text-[#8B9AA7]">
-                              Wiederholungen
-                            </div>
-                          </div>
-                        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+          <div className="flex items-start gap-2">
+            <Info className="mt-0.5 shrink-0 text-slate-500" size={16} />
+            <p className="text-xs leading-relaxed text-slate-500">
+              Die Muskelabdeckung basiert auf deinem aktuellen Trainingsplan,
+              nicht ausschließlich auf den tatsächlich absolvierten Einheiten.
+              Die Kraftentwicklung basiert auf deinen gespeicherten
+              Trainingsprotokollen. Empfehlungen müssen diese beiden
+              Datenquellen getrennt betrachten.
+            </p>
+          </div>
+        </div>
 
-                        <div className="mt-2 text-xs text-[#8B9AA7]">
-                          {result.allReached
-                            ? "Gesamtziel erreicht"
-                            : "Gesamtziel nicht erreicht"}
-                          {average !== null &&
-                            ` · Ø ${formatWeight(average)}`}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </section>
-              </>
-            )}
-          </>
+        {latestLog && (
+          <p className="mt-4 text-center text-xs text-slate-600">
+            Letztes gespeichertes Training: {formatDate(latestLog.date)}
+          </p>
         )}
       </div>
     </main>
