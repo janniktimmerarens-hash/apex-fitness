@@ -31,6 +31,12 @@ export type MuscleId =
   | "gluteus_maximus"
   | "gluteus_medius"
   | "gluteus_minimus"
+  // Adduktoren
+  | "adductor_longus"
+  | "adductor_brevis"
+  | "adductor_magnus"
+  | "gracilis"
+  | "pectineus"
   // Beine
   | "rectus_femoris"
   | "vastus_lateralis"
@@ -91,6 +97,12 @@ export const MUSCLES: MuscleInfo[] = [
   { id: "gluteus_maximus", name: "Großer Gesäßmuskel", group: "Gesäß", view: "back" },
   { id: "gluteus_medius", name: "Mittlerer Gesäßmuskel", group: "Gesäß", view: "back" },
   { id: "gluteus_minimus", name: "Kleiner Gesäßmuskel", group: "Gesäß", view: "back" },
+
+  { id: "adductor_longus", name: "Langer Adduktor", group: "Adduktoren", view: "front" },
+  { id: "adductor_brevis", name: "Kurzer Adduktor", group: "Adduktoren", view: "front" },
+  { id: "adductor_magnus", name: "Großer Adduktor", group: "Adduktoren", view: "both" },
+  { id: "gracilis", name: "Schlankmuskel", group: "Adduktoren", view: "front" },
+  { id: "pectineus", name: "Kammmuskel", group: "Adduktoren", view: "front" },
 
   { id: "rectus_femoris", name: "Gerader Oberschenkelmuskel", group: "Quadrizeps", view: "front" },
   { id: "vastus_lateralis", name: "Äußerer breiter Oberschenkelmuskel", group: "Quadrizeps", view: "front" },
@@ -247,6 +259,27 @@ export const EXERCISES: ExerciseDefinition[] = [
     aliases: ["hip thrust", "hip thrusts", "beckenheben"],
     primaryMuscles: ["gluteus_maximus"],
     secondaryMuscles: ["gluteus_medius", "biceps_femoris_long", "semitendinosus"],
+  },
+  {
+    id: "adductor-machine",
+    name: "Adduktorenmaschine",
+    aliases: [
+      "adduktorenmaschine",
+      "adduktoren",
+      "adduktoren maschine",
+      "adductor machine",
+      "hip adduction",
+      "hip adductor",
+      "adduktion maschine",
+    ],
+    primaryMuscles: [
+      "adductor_longus",
+      "adductor_brevis",
+      "adductor_magnus",
+      "gracilis",
+      "pectineus",
+    ],
+    secondaryMuscles: [],
   },
   {
     id: "calf-raise",
