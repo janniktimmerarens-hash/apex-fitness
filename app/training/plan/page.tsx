@@ -16,10 +16,19 @@ import {
   TrendingUp,
   Minus,
   AlertCircle,
+  Activity,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 
 import ExerciseMuscleEditor from "../../../components/ExerciseMuscleEditor";
-import { findExerciseAnywhere } from "../../../lib/exercise-lookup";
+import {
+  findExerciseAnywhere,
+} from "../../../lib/exercise-lookup";
+import {
+  getMuscleInfo,
+  type ExerciseDefinition,
+} from "../../../lib/exercise-database";
 
 type Exercise = {
   id: string;
@@ -178,6 +187,56 @@ function ProgressBadge({ status }: { status: ProgressStatus }) {
   );
 }
 
+function MuscleSummary({
+  exercise,
+}: {
+  exercise: ExerciseDefinition | null;
+}) {
+  if (!exercise) {
+    return (
+      <div className="mt-3 rounded-xl border border-yellow-500/20 bg-yellow-500/5 p-3">
+        <p className="text-xs font-semibold text-yellow-400">
+          <AlertCircle size={14} className="mr-1 inline" />
+          Keine Muskelzuordnung vorhanden
+        </p>
+        <p className="mt-1 text-xs text-apex-muted">
+          Bitte ordne dieser Übung ihre Haupt- und Nebenmuskeln zu.
+        </p>
+      </div>
+    );
+  }
+
+  const primary = exercise.primaryMuscles
+    .map((id) => getMuscleInfo(id)?.name)
+    .filter(Boolean);
+
+  const secondary = exercise.secondaryMuscles
+    .map((id) => getMuscleInfo(id)?.name)
+    .filter(Boolean);
+
+  return (
+    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+      <div className="rounded-xl border border-apex-aqua/20 bg-apex-aqua/5 p-3">
+        <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-apex-aqua">
+          Hauptmuskeln
+        </p>
+        <p className="text-xs leading-5 text-apex-text">
+          {primary.length > 0 ? primary.join(", ") : "Keine Angaben"}
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-apex-line bg-apex-panel/60 p-3">
+        <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-apex-muted">
+          Nebenmuskeln
+        </p>
+        <p className="text-xs leading-5 text-apex-text">
+          {secondary.length > 0 ? secondary.join(", ") : "Keine Angaben"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function TrainingPlanPage() {
   const [days, setDays] = useState<TrainingDay[]>([]);
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
@@ -189,6 +248,9 @@ export default function TrainingPlanPage() {
   const [exerciseWeights, setExerciseWeights] = useState<Record<string, string>>({});
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [muscleEditingId, setMuscleEditingId] = useState<string | null>(null);
+  const [showMuscles, setShowMuscles] = useState<Record<string, boolean>>({});
+
   const [editValues, setEditValues] = useState<EditValues>({
     name: "",
     sets: "3",
@@ -294,7 +356,6 @@ export default function TrainingPlanPage() {
       return;
     }
 
-    // Unbekannte Übung: zuerst Muskelzuordnung abfragen.
     const knownExercise = findExerciseAnywhere(name);
 
     if (!knownExercise) {
@@ -340,6 +401,7 @@ export default function TrainingPlanPage() {
 
   function startEditing(exercise: Exercise) {
     setEditingId(exercise.id);
+    setMuscleEditingId(null);
 
     setEditValues({
       name: exercise.name,
@@ -387,7 +449,6 @@ export default function TrainingPlanPage() {
       return;
     }
 
-    // Auch beim Bearbeiten wird ein unbekannter Name erkannt.
     const knownExercise = findExerciseAnywhere(name);
 
     if (!knownExercise) {
@@ -425,7 +486,7 @@ export default function TrainingPlanPage() {
     cancelEditing();
   }
 
-  function completePendingExercise() {
+  function completePendingExercise(_exercise: ExerciseDefinition) {
     if (!pendingExercise) return;
 
     const pending = pendingExercise;
@@ -433,7 +494,6 @@ export default function TrainingPlanPage() {
     const nextDays = days.map((day) => {
       if (day.id !== pending.dayId) return day;
 
-      // Bestehende Übung bearbeiten.
       if (pending.exerciseId) {
         return {
           ...day,
@@ -451,7 +511,6 @@ export default function TrainingPlanPage() {
         };
       }
 
-      // Neue Übung hinzufügen.
       return {
         ...day,
         exercises: [
@@ -497,6 +556,10 @@ export default function TrainingPlanPage() {
     if (editingId === exerciseId) {
       cancelEditing();
     }
+
+    if (muscleEditingId === exerciseId) {
+      setMuscleEditingId(null);
+    }
   }
 
   function removeDay(dayId: string) {
@@ -507,6 +570,24 @@ export default function TrainingPlanPage() {
     if (pendingExercise?.dayId === dayId) {
       setPendingExercise(null);
     }
+  }
+
+  function toggleMuscleDetails(exerciseId: string) {
+    setShowMuscles((old) => ({
+      ...old,
+      [exerciseId]: !old[exerciseId],
+    }));
+  }
+
+  function openMuscleEditor(exerciseId: string) {
+    setEditingId(null);
+    setMuscleEditingId((current) =>
+      current === exerciseId ? null : exerciseId
+    );
+  }
+
+  function handleMuscleMappingSaved(_exercise: ExerciseDefinition) {
+    setMuscleEditingId(null);
   }
 
   if (!loaded) {
@@ -539,7 +620,8 @@ export default function TrainingPlanPage() {
 
           <p className="mt-3 text-sm leading-7 text-apex-muted">
             Lege für jeden Satz dein eigenes Zielgewicht und deine
-            Zielwiederholungen fest. Du kannst deine Übungen jederzeit bearbeiten.
+            Zielwiederholungen fest. Du kannst deine Übungen jederzeit bearbeiten
+            und ihre Muskelzuordnung kontrollieren.
           </p>
         </header>
 
@@ -580,8 +662,8 @@ export default function TrainingPlanPage() {
 
           <p className="mt-3 text-xs leading-5 text-apex-muted">
             Die Bewertung bezieht sich auf deine letzte dokumentierte
-            Trainingseinheit. Du entscheidest selbst, ob und wie viel du
-            beim nächsten Training steigerst.
+            Trainingseinheit. Du entscheidest selbst, ob und wie du
+            beim nächsten Training etwas veränderst.
           </p>
         </div>
 
@@ -634,6 +716,11 @@ export default function TrainingPlanPage() {
                     );
 
                     const status = getProgressStatus(latestLog);
+                    const muscleDefinition = findExerciseAnywhere(
+                      exercise.name
+                    );
+
+                    const detailsVisible = !!showMuscles[exercise.id];
 
                     return (
                       <div
@@ -808,6 +895,54 @@ export default function TrainingPlanPage() {
                                 )
                               )}
                             </div>
+
+                            <div className="mt-4 border-t border-apex-line pt-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <button
+                                  onClick={() =>
+                                    toggleMuscleDetails(exercise.id)
+                                  }
+                                  className="inline-flex items-center gap-2 text-xs font-semibold text-apex-aqua hover:brightness-125"
+                                >
+                                  <Activity size={15} />
+                                  Muskelzuordnung{" "}
+                                  {detailsVisible ? (
+                                    <ChevronUp size={15} />
+                                  ) : (
+                                    <ChevronDown size={15} />
+                                  )}
+                                </button>
+
+                                <button
+                                  onClick={() =>
+                                    openMuscleEditor(exercise.id)
+                                  }
+                                  className="rounded-lg border border-apex-aqua/30 px-3 py-2 text-xs font-semibold text-apex-aqua hover:bg-apex-aqua/10"
+                                >
+                                  Muskeln bearbeiten
+                                </button>
+                              </div>
+
+                              {detailsVisible && (
+                                <MuscleSummary
+                                  exercise={muscleDefinition}
+                                />
+                              )}
+
+                              {muscleEditingId === exercise.id && (
+                                <div className="mt-4">
+                                  <ExerciseMuscleEditor
+                                    key={exercise.id}
+                                    initialName={exercise.name}
+                                    initialExercise={muscleDefinition ?? undefined}
+                                    onSaved={handleMuscleMappingSaved}
+                                    onCancel={() =>
+                                      setMuscleEditingId(null)
+                                    }
+                                  />
+                                </div>
+                              )}
+                            </div>
                           </>
                         )}
                       </div>
@@ -823,6 +958,7 @@ export default function TrainingPlanPage() {
               {pendingExercise?.dayId === day.id && (
                 <div className="mb-5">
                   <ExerciseMuscleEditor
+                    key={`${pendingExercise.dayId}-${pendingExercise.exerciseId ?? "new"}`}
                     initialName={pendingExercise.name}
                     onSaved={completePendingExercise}
                     onCancel={() => setPendingExercise(null)}
