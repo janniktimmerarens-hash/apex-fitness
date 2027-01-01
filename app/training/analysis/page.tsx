@@ -8,8 +8,6 @@ import {
   ChevronDown,
   ChevronUp,
   TrendingUp,
-  TrendingDown,
-  Minus,
   Activity,
   Dumbbell,
   CalendarDays,
@@ -17,11 +15,14 @@ import {
   AlertTriangle,
   CheckCircle2,
   CircleHelp,
-  RotateCcw,
+  Lightbulb,
+  PlusCircle,
+  Repeat2,
 } from "lucide-react";
 
 import {
   MUSCLES,
+  EXERCISES,
   getMuscleInfo,
   type MuscleId,
 } from "../../../lib/exercise-database";
@@ -126,11 +127,7 @@ function formatDate(value: string) {
 
 function formatWeight(value: number | null) {
   if (value === null) return "–";
-
-  if (value < 0) {
-    return `${Math.abs(value)} kg Unterstützung`;
-  }
-
+  if (value < 0) return `${Math.abs(value)} kg Unterstützung`;
   return `${value} kg`;
 }
 
@@ -141,28 +138,28 @@ function statusColor(status: MuscleStatus) {
         bg: "bg-emerald-500/15",
         border: "border-emerald-500/40",
         text: "text-emerald-400",
-        dot: "bg-emerald-400",
+        dot: "#34D399",
       };
     case "partial":
       return {
         bg: "bg-amber-500/15",
         border: "border-amber-500/40",
         text: "text-amber-400",
-        dot: "bg-amber-400",
+        dot: "#FBBF24",
       };
     case "none":
       return {
         bg: "bg-red-500/15",
         border: "border-red-500/40",
         text: "text-red-400",
-        dot: "bg-red-400",
+        dot: "#F87171",
       };
     default:
       return {
         bg: "bg-slate-500/15",
         border: "border-slate-500/40",
         text: "text-slate-400",
-        dot: "bg-slate-400",
+        dot: "#94A3B8",
       };
   }
 }
@@ -185,7 +182,8 @@ function StatusDot({ status }: { status: MuscleStatus }) {
 
   return (
     <span
-      className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${colors.dot}`}
+      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+      style={{ backgroundColor: colors.dot }}
     />
   );
 }
@@ -197,8 +195,7 @@ function getCoverageStatus(
 ): MuscleStatus {
   const effective = direct + indirect * 0.5;
 
-  // Diese Grenzen sind eine interne Orientierung und keine
-  // wissenschaftlich festgelegten Trainingsvorgaben.
+  // Interne Orientierung, keine wissenschaftlich festgelegte Vorgabe.
   if (effective >= 4) return "good";
   if (effective > 0) return "partial";
   if (hasUnknownExercises) return "unknown";
@@ -211,9 +208,13 @@ function calculateCoverage(days: TrainingDay[]) {
   const indirect: Record<string, number> = {};
   const exerciseResults: ExerciseCoverage[] = [];
 
-  let hasUnknownExercises = false;
+  const hasUnknownExercises = (days ?? []).some((day) =>
+    (day.exercises ?? []).some(
+      (exercise) => !findExerciseAnywhere(exercise.name)
+    )
+  );
 
-  for (const day of days) {
+  for (const day of days ?? []) {
     for (const exercise of day.exercises ?? []) {
       const setCount = Math.max(0, Number(exercise.sets) || 0);
       const definition = findExerciseAnywhere(exercise.name);
@@ -224,10 +225,7 @@ function calculateCoverage(days: TrainingDay[]) {
         mapped: Boolean(definition),
       });
 
-      if (!definition) {
-        hasUnknownExercises = true;
-        continue;
-      }
+      if (!definition) continue;
 
       for (const muscleId of definition.primaryMuscles) {
         direct[muscleId] = (direct[muscleId] ?? 0) + setCount;
@@ -270,19 +268,92 @@ function getGroupStatus(items: MuscleCoverage[]): MuscleStatus {
     return "unknown";
   }
 
-  if (items.some((item) => item.status === "good")) {
-    return "good";
-  }
-
-  if (items.some((item) => item.status === "partial")) {
-    return "partial";
-  }
-
-  if (items.some((item) => item.status === "unknown")) {
-    return "unknown";
-  }
+  if (items.some((item) => item.status === "good")) return "good";
+  if (items.some((item) => item.status === "partial")) return "partial";
+  if (items.some((item) => item.status === "unknown")) return "unknown";
 
   return "none";
+}
+
+function normalizeName(name: string) {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Ermittelt mehrere passende Übungen für jeden Muskel,
+ * der im aktuellen Plan nur teilweise oder gar nicht vorkommt.
+ */
+function createExerciseSuggestions(
+  coverage: MuscleCoverage[],
+  plan: TrainingDay[]
+) {
+  const existingIds = new Set<string>();
+  const existingNames = new Set<string>();
+
+  for (const day of plan) {
+    for (const exercise of day.exercises ?? []) {
+      existingNames.add(normalizeName(exercise.name));
+
+      const definition = findExerciseAnywhere(exercise.name);
+      if (definition) existingIds.add(definition.id);
+    }
+  }
+
+  return coverage
+    .filter(
+      (item) => item.status === "none" || item.status === "partial"
+    )
+    .map((item) => {
+      const muscle = getMuscleInfo(item.id);
+
+      const suggestions = EXERCISES.filter((exercise) => {
+        const targetsMuscle = exercise.primaryMuscles.includes(item.id);
+        const alreadyInPlan =
+          existingIds.has(exercise.id) ||
+          existingNames.has(normalizeName(exercise.name));
+
+        return targetsMuscle && !alreadyInPlan;
+      });
+
+      return {
+        muscleId: item.id,
+        muscleName: muscle?.name ?? item.id,
+        group: muscle?.group ?? "Sonstige",
+        status: item.status,
+        direct: item.direct,
+        indirect: item.indirect,
+        suggestions,
+      };
+    })
+    .filter((item) => item.suggestions.length > 0);
+}
+
+function findRepeatedExercises(plan: TrainingDay[]) {
+  const occurrences: Record<
+    string,
+    { name: string; days: string[] }
+  > = {};
+
+  for (const day of plan) {
+    for (const exercise of day.exercises ?? []) {
+      const key = normalizeName(exercise.name);
+
+      if (!occurrences[key]) {
+        occurrences[key] = {
+          name: exercise.name,
+          days: [],
+        };
+      }
+
+      if (!occurrences[key].days.includes(day.name)) {
+        occurrences[key].days.push(day.name);
+      }
+    }
+  }
+
+  return Object.values(occurrences).filter(
+    (item) => item.days.length > 1
+  );
 }
 
 function LineChart({
@@ -354,8 +425,7 @@ function LineChart({
       >
         {[0, 1, 2, 3].map((line) => {
           const y =
-            padding +
-            (line / 3) * (height - padding * 2);
+            padding + (line / 3) * (height - padding * 2);
 
           return (
             <line
@@ -428,9 +498,9 @@ function MuscleFigure({
   ];
 
   const groupStatuses = groups.map((group) => {
-    const items = MUSCLES.filter((muscle) => muscle.group === group).map(
-      (muscle) => coverage.find((item) => item.id === muscle.id)!
-    );
+    const items = MUSCLES.filter(
+      (muscle) => muscle.group === group
+    ).map((muscle) => coverage.find((item) => item.id === muscle.id)!);
 
     return {
       group,
@@ -440,7 +510,8 @@ function MuscleFigure({
 
   const get = (group: string) =>
     statusColor(
-      groupStatuses.find((item) => item.group === group)?.status ?? "unknown"
+      groupStatuses.find((item) => item.group === group)?.status ??
+        "unknown"
     ).dot;
 
   const region = (
@@ -510,7 +581,14 @@ function MuscleFigure({
           />
           {region(49, 286, 17, 25, "Waden")}
           {region(94, 286, 17, 25, "Waden")}
-          <rect x="73" y="146" width="14" height="9" rx="3" fill={get("Adduktoren")} />
+          <rect
+            x="73"
+            y="146"
+            width="14"
+            height="9"
+            rx="3"
+            fill={get("Adduktoren")}
+          />
         </svg>
       </div>
 
@@ -577,8 +655,7 @@ function getExercisePoints(
   for (const log of sortedLogs) {
     const matchingExercise = (log.exercises ?? []).find(
       (exercise) =>
-        exercise.name.trim().toLowerCase() ===
-        exerciseName.trim().toLowerCase()
+        normalizeName(exercise.name) === normalizeName(exerciseName)
     );
 
     if (!matchingExercise) continue;
@@ -627,11 +704,7 @@ export default function AnalysisPage() {
     setLoaded(true);
   }, []);
 
-  const coverageData = useMemo(
-    () => calculateCoverage(plan),
-    [plan]
-  );
-
+  const coverageData = useMemo(() => calculateCoverage(plan), [plan]);
   const coverage = coverageData.muscles;
 
   const groupedMuscles = useMemo(() => {
@@ -682,6 +755,16 @@ export default function AnalysisPage() {
 
   const mappedExercises = coverageData.exerciseResults.filter(
     (exercise) => exercise.mapped
+  );
+
+  const suggestions = useMemo(
+    () => createExerciseSuggestions(coverage, plan),
+    [coverage, plan]
+  );
+
+  const repeatedExercises = useMemo(
+    () => findRepeatedExercises(plan),
+    [plan]
   );
 
   const lastSevenDays = useMemo(() => {
@@ -744,7 +827,7 @@ export default function AnalysisPage() {
             Trainingsanalyse
           </h1>
           <p className="mt-2 text-sm text-slate-400">
-            Trainingsabdeckung, Entwicklung und mögliche Ansatzpunkte für
+            Trainingsabdeckung, Entwicklung und konkrete Ansatzpunkte für
             deinen Trainingsplan.
           </p>
         </div>
@@ -809,9 +892,9 @@ export default function AnalysisPage() {
             <div className="flex items-start gap-2">
               <Info className="mt-0.5 shrink-0 text-[#38D9D0]" size={17} />
               <p className="text-xs leading-relaxed text-slate-400">
-                Die Körpergrafik ist eine schematische Übersicht auf Ebene
-                größerer Muskelgruppen. Die genaue Bewertung einzelner
-                Muskelanteile findest du in der aufklappbaren Liste darunter.
+                Die Körpergrafik zeigt größere Muskelgruppen schematisch.
+                Die genaue Bewertung einzelner Muskeln findest du in der
+                aufklappbaren Liste darunter.
               </p>
             </div>
           </div>
@@ -866,13 +949,11 @@ export default function AnalysisPage() {
                               </p>
                             </div>
 
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`rounded-lg border px-2 py-1 text-xs ${colors.bg} ${colors.border} ${colors.text}`}
-                              >
-                                {statusLabel(item.status)}
-                              </span>
-                            </div>
+                            <span
+                              className={`w-fit rounded-lg border px-2 py-1 text-xs ${colors.bg} ${colors.border} ${colors.text}`}
+                            >
+                              {statusLabel(item.status)}
+                            </span>
                           </div>
                         );
                       })}
@@ -894,6 +975,205 @@ export default function AnalysisPage() {
               Mindestmenge oder Trainingsempfehlung.
             </p>
           </div>
+        </section>
+
+        <section className="mb-6 rounded-2xl border border-slate-800 bg-[#111923] p-4 sm:p-5">
+          <h2 className="text-xl font-semibold">APEX Plan-Coach</h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Hier werden mögliche Lücken erkannt und mehrere passende
+            Übungsalternativen vorgeschlagen.
+          </p>
+
+          {plan.length === 0 ? (
+            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/40 p-3 text-sm text-slate-400">
+              Erstelle zuerst einen Trainingsplan, damit APEX ihn bewerten
+              kann.
+            </div>
+          ) : (
+            <>
+              {unknownExercises.length > 0 && (
+                <div className="mt-4 flex gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                  <AlertTriangle
+                    className="mt-0.5 shrink-0 text-amber-400"
+                    size={19}
+                  />
+                  <div>
+                    <p className="font-medium text-amber-300">
+                      Bewertung teilweise unvollständig
+                    </p>
+                    <p className="mt-1 text-sm text-slate-300">
+                      {unknownExercises.length} Übung(en) sind noch nicht
+                      zugeordnet. Dadurch können einzelne Muskeln zu wenig
+                      berücksichtigt erscheinen. Ordne diese Übungen zuerst
+                      zu, damit die Vorschläge genauer werden.
+                    </p>
+                    <Link
+                      href="/training/plan"
+                      className="mt-3 inline-flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400"
+                    >
+                      Übungen zuordnen
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+                <div className="flex items-start gap-2">
+                  <Lightbulb
+                    className="mt-0.5 shrink-0 text-[#38D9D0]"
+                    size={19}
+                  />
+                  <div>
+                    <p className="font-medium text-slate-200">
+                      Mögliche Übungsergänzungen
+                    </p>
+                    <p className="mt-1 text-sm text-slate-400">
+                      Für jeden betroffenen Muskel werden mehrere Übungen
+                      aus der Datenbank angezeigt. Du kannst selbst
+                      entscheiden, welche Alternative sinnvoll ist.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {suggestions.length === 0 ? (
+                <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">
+                  Für die erfassten Muskeln wurden aktuell keine weiteren
+                  passenden Übungen gefunden. Das bedeutet nicht automatisch,
+                  dass dein Trainingsplan optimal ist.
+                </div>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  {suggestions.map((item) => {
+                    const colors = statusColor(item.status);
+
+                    return (
+                      <div
+                        key={item.muscleId}
+                        className="rounded-xl border border-slate-800 bg-slate-950/40 p-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="font-semibold text-slate-100">
+                              {item.muscleName}
+                            </p>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              Muskelgruppe: {item.group}
+                            </p>
+                          </div>
+
+                          <span
+                            className={`rounded-lg border px-2 py-1 text-xs ${colors.bg} ${colors.border} ${colors.text}`}
+                          >
+                            {statusLabel(item.status)}
+                          </span>
+                        </div>
+
+                        <p className="mt-3 text-xs text-slate-400">
+                          Aktuell: {item.direct} direkte und{" "}
+                          {item.indirect} indirekte geplante Sätze.
+                        </p>
+
+                        <div className="mt-3 space-y-2">
+                          {item.suggestions.slice(0, 5).map((exercise) => (
+                            <div
+                              key={exercise.id}
+                              className="flex items-start gap-3 rounded-lg border border-slate-800 bg-[#111923] p-3"
+                            >
+                              <PlusCircle
+                                className="mt-0.5 shrink-0 text-[#38D9D0]"
+                                size={18}
+                              />
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-slate-100">
+                                  {exercise.name}
+                                </p>
+                                <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                                  Diese Übung ist in der Datenbank als
+                                  direkte Übung für diesen Muskel hinterlegt.
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {item.suggestions.length > 5 && (
+                          <p className="mt-2 text-xs text-slate-500">
+                            Weitere Alternativen sind in der Übungsdatenbank
+                            vorhanden.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="mt-5 border-t border-slate-800 pt-4">
+                <div className="flex items-start gap-2">
+                  <Repeat2
+                    className="mt-0.5 shrink-0 text-[#38D9D0]"
+                    size={18}
+                  />
+                  <div>
+                    <p className="font-medium text-slate-200">
+                      Mögliche Übungs-Doppelungen
+                    </p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Dieselbe Übung taucht in mehreren Trainingstagen auf.
+                      Das ist nicht automatisch falsch, sollte aber bewusst
+                      geplant sein.
+                    </p>
+                  </div>
+                </div>
+
+                {repeatedExercises.length === 0 ? (
+                  <p className="mt-3 rounded-lg bg-slate-950/40 p-3 text-sm text-slate-400">
+                    Keine identischen Übungen über mehrere Trainingstage
+                    hinweg gefunden.
+                  </p>
+                ) : (
+                  <div className="mt-3 space-y-2">
+                    {repeatedExercises.map((item) => (
+                      <div
+                        key={item.name}
+                        className="rounded-lg border border-slate-800 bg-slate-950/40 p-3"
+                      >
+                        <p className="text-sm font-medium">{item.name}</p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Vorkommen in: {item.days.join(", ")}
+                        </p>
+                        <p className="mt-2 text-xs text-slate-500">
+                          Prüfe, ob die Wiederholung beabsichtigt ist und
+                          zur gesamten Trainingsbelastung passt.
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+                <p className="text-xs leading-relaxed text-slate-400">
+                  <strong className="text-slate-300">Wichtig:</strong> Die
+                  Vorschläge basieren auf den Muskelzuordnungen der
+                  Übungsdatenbank. Sie berücksichtigen noch nicht vollständig
+                  Trainingsziel, Bewegungsmuster, verfügbare Geräte,
+                  Technik, Erholung oder individuelle Einschränkungen.
+                  APEX fügt keine Übungen automatisch hinzu und entfernt
+                  auch keine bestehenden Übungen.
+                </p>
+              </div>
+
+              <Link
+                href="/training/plan"
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#38D9D0] px-4 py-3 text-sm font-semibold text-[#071012] transition hover:bg-[#6BE8E1]"
+              >
+                <Dumbbell size={17} />
+                Trainingsplan bearbeiten
+              </Link>
+            </>
+          )}
         </section>
 
         <section className="mb-6 rounded-2xl border border-slate-800 bg-[#111923] p-4 sm:p-5">
@@ -1164,7 +1444,9 @@ export default function AnalysisPage() {
         </section>
 
         <section className="mb-6 rounded-2xl border border-slate-800 bg-[#111923] p-4 sm:p-5">
-          <h2 className="text-xl font-semibold">Wissenschaftliche Einordnung</h2>
+          <h2 className="text-xl font-semibold">
+            Wissenschaftliche Einordnung
+          </h2>
           <p className="mt-1 text-sm text-slate-400">
             Wissenschaftliche Erkenntnisse sollen später bei Empfehlungen
             berücksichtigt werden. Sie sind nicht automatisch auf jede
