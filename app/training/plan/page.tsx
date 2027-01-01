@@ -18,6 +18,9 @@ import {
   AlertCircle,
 } from "lucide-react";
 
+import ExerciseMuscleEditor from "../../../components/ExerciseMuscleEditor";
+import { findExerciseAnywhere } from "../../../lib/exercise-lookup";
+
 type Exercise = {
   id: string;
   name: string;
@@ -62,10 +65,22 @@ type WorkoutLog = {
 
 type ProgressStatus = "increase" | "keep" | "unknown";
 
+type PendingExercise = {
+  dayId: string;
+  exerciseId?: string;
+  name: string;
+  sets: number;
+  reps: string;
+  weights: (number | null)[];
+};
+
 const STORAGE_KEY = "apex-training-plan-v1";
 const LOG_KEY = "apex-workout-logs-v1";
 
-function parseWeights(text: string, sets: number): (number | null)[] | null {
+function parseWeights(
+  text: string,
+  sets: number
+): (number | null)[] | null {
   if (!text.trim()) {
     return Array(sets).fill(null);
   }
@@ -87,14 +102,8 @@ function parseWeights(text: string, sets: number): (number | null)[] | null {
 
 function formatWeight(weight: number | null | undefined) {
   if (weight == null) return "Kein Gewicht";
-
-  if (weight < 0) {
-    return `${Math.abs(weight)} kg Unterstützung`;
-  }
-
-  if (weight === 0) {
-    return "0 kg";
-  }
+  if (weight < 0) return `${Math.abs(weight)} kg Unterstützung`;
+  if (weight === 0) return "0 kg";
 
   return `+${weight} kg`;
 }
@@ -187,6 +196,9 @@ export default function TrainingPlanPage() {
     weights: "",
   });
 
+  const [pendingExercise, setPendingExercise] =
+    useState<PendingExercise | null>(null);
+
   const [loaded, setLoaded] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -215,6 +227,7 @@ export default function TrainingPlanPage() {
 
       if (storedLogs) {
         const parsedLogs = JSON.parse(storedLogs);
+
         if (Array.isArray(parsedLogs)) {
           setLogs(parsedLogs);
         }
@@ -281,6 +294,20 @@ export default function TrainingPlanPage() {
       return;
     }
 
+    // Unbekannte Übung: zuerst Muskelzuordnung abfragen.
+    const knownExercise = findExerciseAnywhere(name);
+
+    if (!knownExercise) {
+      setPendingExercise({
+        dayId,
+        name,
+        sets,
+        reps,
+        weights,
+      });
+      return;
+    }
+
     savePlan(
       days.map((day) =>
         day.id === dayId
@@ -301,6 +328,10 @@ export default function TrainingPlanPage() {
       )
     );
 
+    clearAddFields(dayId);
+  }
+
+  function clearAddFields(dayId: string) {
     setExerciseNames((old) => ({ ...old, [dayId]: "" }));
     setExerciseSets((old) => ({ ...old, [dayId]: "3" }));
     setExerciseReps((old) => ({ ...old, [dayId]: "8" }));
@@ -356,6 +387,21 @@ export default function TrainingPlanPage() {
       return;
     }
 
+    // Auch beim Bearbeiten wird ein unbekannter Name erkannt.
+    const knownExercise = findExerciseAnywhere(name);
+
+    if (!knownExercise) {
+      setPendingExercise({
+        dayId,
+        exerciseId,
+        name,
+        sets,
+        reps,
+        weights,
+      });
+      return;
+    }
+
     const nextDays = days.map((day) =>
       day.id === dayId
         ? {
@@ -377,6 +423,59 @@ export default function TrainingPlanPage() {
 
     savePlan(nextDays);
     cancelEditing();
+  }
+
+  function completePendingExercise() {
+    if (!pendingExercise) return;
+
+    const pending = pendingExercise;
+
+    const nextDays = days.map((day) => {
+      if (day.id !== pending.dayId) return day;
+
+      // Bestehende Übung bearbeiten.
+      if (pending.exerciseId) {
+        return {
+          ...day,
+          exercises: day.exercises.map((exercise) =>
+            exercise.id === pending.exerciseId
+              ? {
+                  ...exercise,
+                  name: pending.name,
+                  sets: pending.sets,
+                  reps: pending.reps,
+                  weights: pending.weights,
+                }
+              : exercise
+          ),
+        };
+      }
+
+      // Neue Übung hinzufügen.
+      return {
+        ...day,
+        exercises: [
+          ...day.exercises,
+          {
+            id: crypto.randomUUID(),
+            name: pending.name,
+            sets: pending.sets,
+            reps: pending.reps,
+            weights: pending.weights,
+          },
+        ],
+      };
+    });
+
+    savePlan(nextDays);
+
+    if (pending.exerciseId) {
+      cancelEditing();
+    } else {
+      clearAddFields(pending.dayId);
+    }
+
+    setPendingExercise(null);
   }
 
   function removeExercise(dayId: string, exerciseId: string) {
@@ -404,6 +503,10 @@ export default function TrainingPlanPage() {
     if (!confirm("Möchtest du diesen Trainingstag wirklich löschen?")) return;
 
     savePlan(days.filter((day) => day.id !== dayId));
+
+    if (pendingExercise?.dayId === dayId) {
+      setPendingExercise(null);
+    }
   }
 
   if (!loaded) {
@@ -715,6 +818,16 @@ export default function TrainingPlanPage() {
                 <p className="mb-5 text-sm text-apex-muted">
                   Noch keine Übungen eingetragen.
                 </p>
+              )}
+
+              {pendingExercise?.dayId === day.id && (
+                <div className="mb-5">
+                  <ExerciseMuscleEditor
+                    initialName={pendingExercise.name}
+                    onSaved={completePendingExercise}
+                    onCancel={() => setPendingExercise(null)}
+                  />
+                </div>
               )}
 
               <div className="rounded-xl border border-apex-line bg-apex-bg/50 p-4">
