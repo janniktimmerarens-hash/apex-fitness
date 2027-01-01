@@ -5,28 +5,44 @@ import { useState } from "react";
 import {
   MUSCLES,
   type MuscleId,
+  type ExerciseDefinition,
 } from "../lib/exercise-database";
 import {
   saveCustomExercise,
+  saveExerciseMuscles,
+  resetExerciseMuscles,
   type CustomExercise,
 } from "../lib/exercise-lookup";
 
 type Props = {
   initialName: string;
-  onSaved?: (exercise: CustomExercise) => void;
+  initialExercise?: ExerciseDefinition;
+  onSaved?: (exercise: ExerciseDefinition) => void;
   onCancel?: () => void;
 };
 
 export default function ExerciseMuscleEditor({
   initialName,
+  initialExercise,
   onSaved,
   onCancel,
 }: Props) {
-  const [name, setName] = useState(initialName);
-  const [primary, setPrimary] = useState<MuscleId[]>([]);
-  const [secondary, setSecondary] = useState<MuscleId[]>([]);
+  const [name, setName] = useState(
+    initialExercise?.name ?? initialName
+  );
+
+  const [primary, setPrimary] = useState<MuscleId[]>(
+    initialExercise?.primaryMuscles ?? []
+  );
+
+  const [secondary, setSecondary] = useState<MuscleId[]>(
+    initialExercise?.secondaryMuscles ?? []
+  );
+
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const isEditing = Boolean(initialExercise);
 
   const groups = Array.from(
     new Set(MUSCLES.map((muscle) => muscle.group))
@@ -72,38 +88,70 @@ export default function ExerciseMuscleEditor({
     setSaving(true);
 
     try {
-      const exercise = saveCustomExercise({
-        name: name.trim(),
-        primaryMuscles: primary,
-        secondaryMuscles: secondary,
-      });
+      let exercise: ExerciseDefinition;
+
+      if (initialExercise) {
+        saveExerciseMuscles({
+          exerciseId: initialExercise.id,
+          primaryMuscles: primary,
+          secondaryMuscles: secondary,
+        });
+
+        exercise = {
+          ...initialExercise,
+          name: name.trim(),
+          primaryMuscles: [...primary],
+          secondaryMuscles: [...secondary],
+        };
+      } else {
+        const created: CustomExercise = saveCustomExercise({
+          name: name.trim(),
+          primaryMuscles: primary,
+          secondaryMuscles: secondary,
+        });
+
+        exercise = created;
+      }
 
       onSaved?.(exercise);
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : "Die Übung konnte nicht gespeichert werden."
+          : "Die Muskelzuordnung konnte nicht gespeichert werden."
       );
     } finally {
       setSaving(false);
     }
   }
 
+  function handleReset() {
+    if (!initialExercise) return;
+
+    resetExerciseMuscles(initialExercise.id);
+
+    setPrimary([...initialExercise.primaryMuscles]);
+    setSecondary([...initialExercise.secondaryMuscles]);
+    setError("");
+  }
+
   return (
-    <div className="w-full rounded-2xl border border-white/10 bg-[#111923] p-4 sm:p-5 space-y-5">
+    <div className="w-full space-y-5 rounded-2xl border border-white/10 bg-[#111923] p-4 sm:p-5">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wider text-[#38D9D0]">
           Übungsdatenbank
         </p>
 
         <h2 className="mt-1 text-xl font-bold text-[#EDF5F7]">
-          Neue Übung zuordnen
+          {isEditing
+            ? "Muskelzuordnung bearbeiten"
+            : "Neue Übung zuordnen"}
         </h2>
 
         <p className="mt-2 text-sm text-[#8B9AA7]">
-          Wähle aus, welche Muskeln bei dieser Übung hauptsächlich
-          arbeiten und welche unterstützend beteiligt sind.
+          {isEditing
+            ? "Hier siehst du die aktuell hinterlegten Muskeln. Du kannst die Zuordnung jederzeit verändern."
+            : "Wähle aus, welche Muskeln hauptsächlich arbeiten und welche unterstützend beteiligt sind."}
         </p>
       </div>
 
@@ -115,9 +163,54 @@ export default function ExerciseMuscleEditor({
         <input
           value={name}
           onChange={(event) => setName(event.target.value)}
+          disabled={isEditing}
           placeholder="z. B. Einarmiges Kabelrudern"
-          className="w-full rounded-xl border border-white/10 bg-[#090D12] px-4 py-3 text-sm text-white outline-none focus:border-[#38D9D0]"
+          className="w-full rounded-xl border border-white/10 bg-[#090D12] px-4 py-3 text-sm text-white outline-none focus:border-[#38D9D0] disabled:opacity-70"
         />
+
+        {isEditing && (
+          <p className="mt-1 text-xs text-[#8B9AA7]">
+            Der Name wird hier nicht verändert.
+          </p>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-white/10 bg-[#090D12] p-3">
+        <p className="text-sm font-semibold text-[#EDF5F7]">
+          Aktuelle Auswahl
+        </p>
+
+        <div className="mt-3">
+          <p className="text-xs font-medium text-[#38D9D0]">
+            Hauptmuskeln ({primary.length})
+          </p>
+
+          <p className="mt-1 text-sm text-[#EDF5F7]">
+            {primary.length > 0
+              ? MUSCLES.filter((muscle) =>
+                  primary.includes(muscle.id)
+                )
+                  .map((muscle) => muscle.name)
+                  .join(", ")
+              : "Noch keine ausgewählt"}
+          </p>
+        </div>
+
+        <div className="mt-3">
+          <p className="text-xs font-medium text-[#38D9D0]">
+            Nebenmuskeln ({secondary.length})
+          </p>
+
+          <p className="mt-1 text-sm text-[#EDF5F7]">
+            {secondary.length > 0
+              ? MUSCLES.filter((muscle) =>
+                  secondary.includes(muscle.id)
+                )
+                  .map((muscle) => muscle.name)
+                  .join(", ")
+              : "Keine ausgewählt"}
+          </p>
+        </div>
       </div>
 
       <div className="space-y-4">
@@ -171,7 +264,7 @@ export default function ExerciseMuscleEditor({
         })}
       </div>
 
-      <div className="border-t border-white/10 pt-5 space-y-4">
+      <div className="space-y-4 border-t border-white/10 pt-5">
         <div>
           <h3 className="font-semibold text-[#38D9D0]">
             Nebenmuskeln
@@ -239,8 +332,23 @@ export default function ExerciseMuscleEditor({
           disabled={saving}
           className="flex-1 rounded-xl bg-[#38D9D0] px-4 py-3 font-semibold text-[#090D12] transition hover:brightness-110 disabled:opacity-50"
         >
-          {saving ? "Speichert..." : "Übung speichern"}
+          {saving
+            ? "Speichert..."
+            : isEditing
+              ? "Änderungen speichern"
+              : "Übung speichern"}
         </button>
+
+        {isEditing && (
+          <button
+            type="button"
+            onClick={handleReset}
+            disabled={saving}
+            className="rounded-xl border border-amber-500/30 px-4 py-3 text-sm text-amber-300 hover:bg-amber-500/10"
+          >
+            Zurücksetzen
+          </button>
+        )}
 
         {onCancel && (
           <button
