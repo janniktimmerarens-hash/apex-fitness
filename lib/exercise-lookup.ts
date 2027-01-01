@@ -7,9 +7,17 @@ import {
 } from "./exercise-database";
 
 const CUSTOM_EXERCISES_KEY = "apex-custom-exercises-v1";
+const EXERCISE_OVERRIDES_KEY = "apex-exercise-overrides-v1";
 
 export type CustomExercise = ExerciseDefinition & {
   createdAt: string;
+};
+
+export type ExerciseMuscleOverride = {
+  exerciseId: string;
+  primaryMuscles: MuscleId[];
+  secondaryMuscles: MuscleId[];
+  updatedAt: string;
 };
 
 function normalizeName(value: string): string {
@@ -23,7 +31,10 @@ function normalizeName(value: string): string {
     .trim();
 }
 
-function matchesName(exercise: ExerciseDefinition, search: string): boolean {
+function matchesName(
+  exercise: ExerciseDefinition,
+  search: string
+): boolean {
   const normalizedSearch = normalizeName(search);
 
   return [exercise.name, ...exercise.aliases].some(
@@ -33,7 +44,6 @@ function matchesName(exercise: ExerciseDefinition, search: string): boolean {
 
 /**
  * Lädt alle selbst angelegten Übungen.
- * Muss im Browser aufgerufen werden.
  */
 export function getCustomExercises(): CustomExercise[] {
   if (typeof window === "undefined") return [];
@@ -62,25 +72,133 @@ export function getCustomExercises(): CustomExercise[] {
 }
 
 /**
+ * Lädt alle individuell angepassten Muskelzuordnungen.
+ */
+export function getExerciseOverrides(): ExerciseMuscleOverride[] {
+  if (typeof window === "undefined") return [];
+
+  try {
+    const stored = localStorage.getItem(EXERCISE_OVERRIDES_KEY);
+
+    if (!stored) return [];
+
+    const parsed: unknown = JSON.parse(stored);
+
+    if (!Array.isArray(parsed)) return [];
+
+    return parsed.filter(
+      (item): item is ExerciseMuscleOverride =>
+        item !== null &&
+        typeof item === "object" &&
+        typeof item.exerciseId === "string" &&
+        Array.isArray(item.primaryMuscles) &&
+        Array.isArray(item.secondaryMuscles)
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Speichert eine individuelle Muskelzuordnung.
+ * Funktioniert für Standardübungen und eigene Übungen.
+ */
+export function saveExerciseMuscles(data: {
+  exerciseId: string;
+  primaryMuscles: MuscleId[];
+  secondaryMuscles: MuscleId[];
+}): ExerciseMuscleOverride {
+  if (typeof window === "undefined") {
+    throw new Error("Die Muskelzuordnung kann nur im Browser gespeichert werden.");
+  }
+
+  if (data.primaryMuscles.length === 0) {
+    throw new Error("Bitte wähle mindestens einen Hauptmuskel aus.");
+  }
+
+  const allMuscles = new Set<MuscleId>([
+    ...data.primaryMuscles,
+    ...data.secondaryMuscles,
+  ]);
+
+  const override: ExerciseMuscleOverride = {
+    exerciseId: data.exerciseId,
+    primaryMuscles: [...data.primaryMuscles],
+    secondaryMuscles: [...allMuscles].filter(
+      (muscle) => !data.primaryMuscles.includes(muscle)
+    ),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const existing = getExerciseOverrides();
+
+  const updated = [
+    ...existing.filter(
+      (item) => item.exerciseId !== data.exerciseId
+    ),
+    override,
+  ];
+
+  localStorage.setItem(
+    EXERCISE_OVERRIDES_KEY,
+    JSON.stringify(updated)
+  );
+
+  return override;
+}
+
+/**
+ * Entfernt eine individuelle Zuordnung.
+ * Danach gilt wieder die ursprüngliche Datenbank-Zuordnung.
+ */
+export function resetExerciseMuscles(exerciseId: string): void {
+  if (typeof window === "undefined") return;
+
+  const remaining = getExerciseOverrides().filter(
+    (item) => item.exerciseId !== exerciseId
+  );
+
+  localStorage.setItem(
+    EXERCISE_OVERRIDES_KEY,
+    JSON.stringify(remaining)
+  );
+}
+
+/**
  * Sucht zuerst in der Standarddatenbank,
- * anschließend in den eigenen Übungen.
+ * anschließend bei den eigenen Übungen.
+ *
+ * Individuelle Muskelzuordnungen haben Vorrang.
  */
 export function findExerciseAnywhere(
   name: string
 ): ExerciseDefinition | null {
   const standardExercise = findExercise(name);
 
-  if (standardExercise) return standardExercise;
-
   const customExercises = getCustomExercises();
 
-  return (
-    customExercises.find((exercise) => matchesName(exercise, name)) ?? null
+  const exercise =
+    standardExercise ??
+    customExercises.find((item) => matchesName(item, name)) ??
+    null;
+
+  if (!exercise) return null;
+
+  const override = getExerciseOverrides().find(
+    (item) => item.exerciseId === exercise.id
   );
+
+  if (!override) return exercise;
+
+  return {
+    ...exercise,
+    primaryMuscles: override.primaryMuscles,
+    secondaryMuscles: override.secondaryMuscles,
+  };
 }
 
 /**
- * Speichert eine selbst zugeordnete Übung dauerhaft.
+ * Speichert eine selbst angelegte Übung.
  */
 export function saveCustomExercise(data: {
   name: string;
@@ -100,6 +218,18 @@ export function saveCustomExercise(data: {
 
   if (data.primaryMuscles.length === 0) {
     throw new Error("Bitte wähle mindestens einen Hauptmuskel aus.");
+  }
+
+  const existing = getCustomExercises();
+
+  const duplicate =
+    existing.some((item) => matchesName(item, name)) ||
+    EXERCISES.some((item) => matchesName(item, name));
+
+  if (duplicate) {
+    throw new Error(
+      "Diese Übung ist bereits in der Datenbank vorhanden."
+    );
   }
 
   const allMuscles = new Set<MuscleId>([
@@ -124,22 +254,6 @@ export function saveCustomExercise(data: {
     createdAt: new Date().toISOString(),
   };
 
-  const existing = getCustomExercises();
-
-  const duplicate = existing.some(
-    (item) => matchesName(item, name)
-  );
-
-  const standardDuplicate = EXERCISES.some(
-    (item) => matchesName(item, name)
-  );
-
-  if (duplicate || standardDuplicate) {
-    throw new Error(
-      "Diese Übung ist bereits in der Datenbank vorhanden."
-    );
-  }
-
   localStorage.setItem(
     CUSTOM_EXERCISES_KEY,
     JSON.stringify([...existing, exercise])
@@ -150,7 +264,6 @@ export function saveCustomExercise(data: {
 
 /**
  * Löscht eine selbst angelegte Übung.
- * Standardübungen können hierüber nicht gelöscht werden.
  */
 export function deleteCustomExercise(id: string): void {
   if (typeof window === "undefined") return;
@@ -163,4 +276,6 @@ export function deleteCustomExercise(id: string): void {
     CUSTOM_EXERCISES_KEY,
     JSON.stringify(remaining)
   );
+
+  resetExerciseMuscles(id);
 }
